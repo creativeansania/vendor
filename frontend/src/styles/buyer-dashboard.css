@@ -871,12 +871,28 @@
 }
 
 .buyer-guide-box ul {
-  margin: 8px 0 0 18px;
+  margin: 6px 0 0 18px;
   padding: 0;
 }
 
 .buyer-guide-box li {
-  margin-bottom: 6px;
+  margin-bottom: 5px;
+}
+
+.buyer-guide-heading {
+  margin-top: 12px;
+  font-size: 0.82rem;
+  font-weight: 700;
+  color: #0f172a;
+}
+
+.buyer-guide-box code {
+  font-family: 'JetBrains Mono', ui-monospace, monospace;
+  font-size: 0.76rem;
+  background: #e2e8f0;
+  color: #0f172a;
+  padding: 1px 5px;
+  border-radius: 4px;
 }
 
 /* Footer */

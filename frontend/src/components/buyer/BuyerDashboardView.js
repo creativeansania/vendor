@@ -509,39 +509,100 @@ export default function BuyerDashboardView({ token }) {
             <div className="buyer-guide-box">
               <p style={{ margin: 0 }}>
                 Dashboard ini menampilkan progres produksi pesanan (PO) Anda secara otomatis dari
-                sistem produksi PT Kanti Sehati Sukses.
+                sistem produksi PT Kanti Sehati Sukses (mencakup PO mulai <strong>Juni 2026</strong>{' '}
+                ke atas untuk kategori <em>POLOS</em> dan <em>DIGITAL PRINT</em>).
               </p>
+
+              <div className="buyer-guide-heading">1. Arti Angka Qty &amp; % Finish</div>
               <ul>
                 <li>
-                  <strong>Siap Kirim (SFP) &amp; Terkirim:</strong> <em>Siap Kirim (SFP)</em> adalah
-                  qty barang yang sudah lulus QC dan masuk gudang siap kirim; <em>Terkirim</em>{' '}
-                  adalah qty yang telah dikirim. <em>Qty selesai</em> mengambil nilai terbesar di
-                  antara keduanya, dan tetap menampilkan qty aktual apabila terdapat kelebihan hasil
-                  produksi.
+                  <strong>Qty PO (pcs):</strong> jumlah pesanan awal pada dokumen PO.
                 </li>
                 <li>
-                  <strong>Status Kesehatan PO:</strong>{' '}
-                  <em>Selesai</em> jika progres (% Finish) ≥ 100%; <em>Terlambat</em> jika masih
-                  terdapat WIP saat lewat tgl delivery; <em>Perlu Perhatian</em> jika belum 100%,
-                  belum melewati Plan Delivery, sisa waktu ≤ 7 hari, dan progres di bawah 80%;
-                  selebihnya <em>On Track</em>.
+                  <strong>Siap Kirim (SFP):</strong> qty barang jadi yang sudah lulus QC dan masuk
+                  gudang KSS siap dikirim. Jika <em>Siap Kirim (SFP)</em> lebih besar dari{' '}
+                  <em>Terkirim</em>, artinya barang sudah jadi di gudang dan menunggu pengiriman.
                 </li>
                 <li>
-                  <strong>Tahap WIP Produksi:</strong> ditentukan otomatis berdasarkan kategori
-                  produksi (<em>POLOS</em> / <em>DIGITAL PRINT</em>), SPK manufaktur, dan Purchase
-                  Order bahan baku pabrikan: Persiapan Bahan → Dyeing / Printing (SPK Pabrik Celup
-                  atau PO bahan baku terkonfirmasi) → Digital Printing (khusus motif print) →
-                  Cutting, Sewing &amp; Finishing → Close / Selesai (seluruh SPK produksi telah
-                  tuntas atau progres ≥ 100%).
+                  <strong>Terkirim:</strong> qty barang yang sudah dikirim ke buyer sesuai Surat
+                  Jalan.
                 </li>
                 <li>
-                  <strong>Filter &amp; Grafik Interaktif:</strong> gunakan panel filter di atas
-                  (No PO, Artikel, Warna, Status, Tahap WIP, Bulan/Rentang Plan Delivery, Rentang
-                  Tgl PO) atau klik langsung kartu status, batang tahap WIP, maupun batang minggu
-                  pada grafik <em>Jadwal kirim per minggu</em>.
+                  <strong>Qty Selesai, Sisa &amp; % Finish:</strong> <em>Qty selesai</em> mengambil
+                  nilai terbesar antara <em>Siap Kirim (SFP)</em> dan <em>Terkirim</em>. Apabila
+                  hasil produksi melebihi pesanan (<em>over-production</em>), angka aktual tetap
+                  ditampilkan sehingga <em>% Finish</em> dapat melebihi 100% dan <em>Sisa</em>{' '}
+                  menjadi 0.
+                </li>
+              </ul>
+
+              <div className="buyer-guide-heading">2. Status Kesehatan PO</div>
+              <ul>
+                <li>
+                  <strong>Selesai:</strong> progres (<em>% Finish</em>) sudah mencapai ≥ 100% dari
+                  Qty PO.
                 </li>
                 <li>
-                  <strong>Pembaruan data:</strong> data disinkronkan otomatis setiap 15 menit.
+                  <strong>Terlambat:</strong> masih terdapat WIP saat lewat tgl delivery (belum 100%,
+                  sudah melewati <em>Plan Delivery</em>, dan masih ada SPK produksi yang belum
+                  close).
+                </li>
+                <li>
+                  <strong>Perlu Perhatian:</strong> belum 100%, belum lewat <em>Plan Delivery</em>,
+                  sisa waktu ≤ 7 hari, dan progres masih di bawah 80%.
+                </li>
+                <li>
+                  <strong>On Track:</strong> produksi masih sesuai jadwal, <em>Plan Delivery</em>{' '}
+                  belum ditetapkan (<code>—</code>), atau seluruh SPK produksi sudah close sehingga
+                  tidak ada lagi WIP aktif (misalnya hasil akhir sedikit di bawah 100% karena susut
+                  produksi).
+                </li>
+              </ul>
+
+              <div className="buyer-guide-heading">
+                3. Tahap WIP Produksi (dan Bedanya dengan Status)
+              </div>
+              <ul>
+                <li>
+                  <strong>Alur Tahap WIP:</strong> <em>Persiapan Bahan</em> (penjadwalan/persiapan
+                  kain) → <em>Dyeing / Printing</em> (proses celup warna atau pengadaan kain
+                  berwarna) → <em>Digital Printing</em> (khusus artikel motif print) →{' '}
+                  <em>Cutting, Sewing &amp; Finishing</em> (potong, jahit, QC, packing) →{' '}
+                  <em>Close / Selesai</em> (seluruh SPK produksi untuk warna tersebut telah ditutup
+                  atau progres ≥ 100%).
+                </li>
+                <li>
+                  <strong>Kenapa Tahap WIP bisa &ldquo;Close / Selesai&rdquo; tapi Status bukan
+                  &ldquo;Selesai&rdquo;?</strong> Karena <em>Tahap WIP</em> menunjukkan status
+                  pengerjaan SPK di pabrik/vendor, sedangkan <em>Status = Selesai</em> hanya muncul
+                  jika qty hasil/kirim mencapai ≥ 100% dari Qty PO. Jika SPK sudah tutup semua
+                  dengan hasil 90–99% (susut), maka Tahap WIP tampil <em>Close / Selesai</em> dan
+                  Status tampil <em>On Track</em> (bukan <em>Terlambat</em>).
+                </li>
+              </ul>
+
+              <div className="buyer-guide-heading">4. Kolom Tabel, Grafik &amp; Pembaruan Data</div>
+              <ul>
+                <li>
+                  <strong>Identitas PO &amp; Warna:</strong> <em>No PO KSS</em> adalah nomor order
+                  internal KSS, <em>No PO Buyer</em> adalah nomor PO Anda, dan angka dalam kurung
+                  pada kolom <em>Warna</em> — misalnya <code>GLASS GREEN (387)</code> — adalah kode
+                  warna buyer. Tanda <code>—</code> pada <em>Plan Delivery</em> berarti jadwal kirim
+                  belum ditentukan.
+                </li>
+                <li>
+                  <strong>Grafik Interaktif:</strong> pada grafik <em>Jadwal kirim per minggu</em>{' '}
+                  (dikelompokkan per hari Senin), warna <strong>biru</strong> menunjukkan porsi qty
+                  yang sudah selesai dan <strong>abu-abu</strong> menunjukkan sisa qty PO. Klik
+                  kartu status, batang tahap WIP, atau batang minggu untuk menyaring tabel PO secara
+                  langsung.
+                </li>
+                <li>
+                  <strong>Filter, Export &amp; Sinkronisasi:</strong> gunakan tombol{' '}
+                  <em>Belum selesai saja</em> untuk menyembunyikan item yang sudah 100%,{' '}
+                  <em>Export CSV</em> untuk mengunduh data sesuai filter ke Excel, dan{' '}
+                  <em>Refresh</em> untuk menarik pembaruan langsung (data juga disinkronkan otomatis
+                  setiap 15 menit).
                 </li>
               </ul>
             </div>
