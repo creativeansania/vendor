@@ -15,7 +15,7 @@ export const STATUS_LABELS = {
   selesai: 'Selesai',
   on_track: 'On Track',
   perlu_perhatian: 'Perlu Perhatian',
-  terlambat: 'Terlambat'
+  terlambat: 'Masih terdapat WIP saat lewat tgl delivery'
 };
 
 export function formatIntId(val) {

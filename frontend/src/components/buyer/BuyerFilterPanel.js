@@ -262,7 +262,7 @@ export default function BuyerFilterPanel({
               <option value="selesai">Selesai</option>
               <option value="on_track">On Track</option>
               <option value="perlu_perhatian">Perlu Perhatian</option>
-              <option value="terlambat">Terlambat</option>
+              <option value="terlambat">{STATUS_LABELS.terlambat}</option>
             </select>
           </div>
 

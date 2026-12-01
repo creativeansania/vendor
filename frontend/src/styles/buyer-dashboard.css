@@ -383,9 +383,10 @@
 }
 
 .buyer-status-pill-label {
-  font-size: 0.84rem;
+  font-size: 0.82rem;
   font-weight: 500;
   color: #334155;
+  line-height: 1.25;
 }
 
 /* Section Headers */
@@ -832,6 +833,14 @@
   background: #fef2f2;
   color: #b91c1c;
   border: 1px solid #fecaca;
+}
+
+.buyer-table .buyer-badge-terlambat {
+  white-space: normal;
+  line-height: 1.25;
+  border-radius: 8px;
+  padding: 4px 8px;
+  max-width: 185px;
 }
 
 .buyer-badge-stage {

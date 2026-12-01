@@ -227,6 +227,15 @@ function hasConfirmedPurchaseForLine(soPoLines, lineProdId, lineMatchColors) {
  * - Cutting, Sewing & Finishing : ada MO kode VD* (atau in-house non-PB/WHDGP) berstatus confirmed/progress utk warna tsb
  * - Close / Selesai             : % Finish >= 100% ATAU sudah ada MO & tidak ada lagi MO draft/confirmed/progress
  */
+function getRelevantMos(category, lineMos, soPbMos) {
+  const relevantMap = new Map();
+  for (const m of lineMos) relevantMap.set(m.id, m);
+  if (category === 'DIGITAL PRINT') {
+    for (const m of soPbMos) relevantMap.set(m.id, m);
+  }
+  return Array.from(relevantMap.values());
+}
+
 function classifyLineStage({
   category,
   qtyPo,
@@ -241,12 +250,7 @@ function classifyLineStage({
   }
 
   // Relevant MOs for determining whether any MO is still open (draft/confirmed/progress/to_close)
-  const relevantMap = new Map();
-  for (const m of lineMos) relevantMap.set(m.id, m);
-  if (category === 'DIGITAL PRINT') {
-    for (const m of soPbMos) relevantMap.set(m.id, m);
-  }
-  const relevantMos = Array.from(relevantMap.values());
+  const relevantMos = getRelevantMos(category, lineMos, soPbMos);
 
   // 2. Close / Selesai by MO completion: minimal ada 1 MO & tidak ada lagi draft/confirmed/progress/to_close
   if (relevantMos.length > 0) {
@@ -299,17 +303,18 @@ function classifyLineStage({
 }
 
 /**
- * Health status rule (decoupled from MO WIP stage):
+ * Health status rule:
  * - Selesai: qty_po > 0 && qty_selesai >= qty_po (% Finish >= 100%)
- * - Terlambat: belum selesai && lewat Plan Delivery (daysRemaining < 0)
+ * - Terlambat ("Masih terdapat WIP saat lewat tgl delivery"):
+ *     belum selesai && lewat Plan Delivery (daysRemaining < 0) && masih ada SPK yang belum close (hasOpenSpk)
  * - Perlu Perhatian: belum selesai && belum lewat Plan Delivery && daysRemaining <= 7 && pctFinish < 80
  * - On Track: semua kondisi lain yang belum selesai
  */
-export function classifyHealthStatus({ qtyPo, qtySelesai, pctFinish, daysRemaining }) {
+export function classifyHealthStatus({ qtyPo, qtySelesai, pctFinish, daysRemaining, hasOpenSpk }) {
   if (qtyPo > 0 && qtySelesai >= qtyPo) {
     return 'selesai';
   }
-  if (daysRemaining !== null && daysRemaining < 0) {
+  if (daysRemaining !== null && daysRemaining < 0 && hasOpenSpk) {
     return 'terlambat';
   }
   if (daysRemaining !== null && daysRemaining >= 0 && daysRemaining <= 7 && pctFinish < 80) {
@@ -703,6 +708,8 @@ export async function syncBuyerSnapshotFromOdoo(buyerConfig) {
     };
 
     const lineMos = getLineMatchedMos(soMos, prodId, matchColors);
+    const relevantMos = getRelevantMos(category, lineMos, soPbMos);
+    const hasOpenSpk = relevantMos.some((m) => OPEN_MO_STATES.has(m.state));
     const hasPurchasedFabric = hasConfirmedPurchaseForLine(soPoLines, prodId, matchColors);
 
     const qtySisa = Math.max(0, Math.round((qtyPo - qtySelesai) * 100) / 100);
@@ -722,7 +729,8 @@ export async function syncBuyerSnapshotFromOdoo(buyerConfig) {
       qtyPo,
       qtySelesai,
       pctFinish,
-      daysRemaining
+      daysRemaining,
+      hasOpenSpk
     });
 
     items.push({
@@ -745,6 +753,7 @@ export async function syncBuyerSnapshotFromOdoo(buyerConfig) {
       stage_key: stageKey,
       stage_label: STAGE_LABEL_BY_KEY[stageKey] || 'Persiapan Bahan',
       health_status: healthStatus,
+      has_open_spk: hasOpenSpk,
       days_remaining: daysRemaining,
       mo_count: lineMos.length
     });
