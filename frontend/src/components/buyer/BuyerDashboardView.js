@@ -26,7 +26,7 @@ const STATUS_PILLS = [
   { key: 'selesai', label: 'PO selesai', accent: '#047857' },
   { key: 'on_track', label: 'PO on track', accent: '#2563eb' },
   { key: 'perlu_perhatian', label: 'PO perlu perhatian', accent: '#d97706' },
-  { key: 'terlambat', label: 'Masih terdapat WIP saat lewat tgl delivery', accent: '#dc2626' }
+  { key: 'terlambat', label: 'PO terlambat', accent: '#dc2626' }
 ];
 
 const INITIAL_FILTERS = {
@@ -321,8 +321,8 @@ export default function BuyerDashboardView({ token }) {
             <strong>{formatIntId(summary.total_qty_po)} pcs</strong> sudah selesai;{' '}
             <strong>{formatIntId(summary.status_counts.perlu_perhatian)} item PO</strong> perlu
             perhatian dan{' '}
-            <strong>{formatIntId(summary.status_counts.terlambat)} item PO</strong> masih terdapat
-            WIP saat lewat tgl delivery.
+            <strong>{formatIntId(summary.status_counts.terlambat)} item PO</strong> melewati jadwal
+            kirim.
           </p>
         </header>
 
@@ -398,8 +398,7 @@ export default function BuyerDashboardView({ token }) {
         <section className="buyer-section">
           <h2 className="buyer-section-title">Perlu perhatian</h2>
           <p className="buyer-section-sub">
-            PO yang masih terdapat WIP saat lewat tanggal delivery, atau mendekati tanggal kirim (≤
-            7 hari dengan progres &lt; 80%).
+            PO yang sudah lewat atau mendekati tanggal kirim (≤ 7 hari dengan progres &lt; 80%).
           </p>
 
           {attentionItems.length === 0 ? (
@@ -522,11 +521,10 @@ export default function BuyerDashboardView({ token }) {
                 </li>
                 <li>
                   <strong>Status Kesehatan PO:</strong>{' '}
-                  <em>Selesai</em> jika progres (% Finish) ≥ 100%;{' '}
-                  <em>Masih terdapat WIP saat lewat tgl delivery</em> jika belum 100%, sudah
-                  melewati tanggal Plan Delivery, dan masih ada SPK produksi yang belum close;{' '}
-                  <em>Perlu Perhatian</em> jika belum 100%, belum melewati Plan Delivery, sisa waktu
-                  ≤ 7 hari, dan progres di bawah 80%; selebihnya <em>On Track</em>.
+                  <em>Selesai</em> jika progres (% Finish) ≥ 100%; <em>Terlambat</em> jika masih
+                  terdapat WIP saat lewat tgl delivery; <em>Perlu Perhatian</em> jika belum 100%,
+                  belum melewati Plan Delivery, sisa waktu ≤ 7 hari, dan progres di bawah 80%;
+                  selebihnya <em>On Track</em>.
                 </li>
                 <li>
                   <strong>Tahap WIP Produksi:</strong> ditentukan otomatis berdasarkan kategori
