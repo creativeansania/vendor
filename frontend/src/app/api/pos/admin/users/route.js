@@ -25,6 +25,9 @@ export async function POST(req) {
     if (!b.name || !b.email || !b.password || !b.role) {
       return NextResponse.json({ error: 'Nama, email, password, dan role wajib diisi.' }, { status: 400 });
     }
+    if (b.role !== 'pos_super_admin' && !b.outlet_id) {
+      return NextResponse.json({ error: 'Untuk role Kasir / Kepala Cabang, wajib memilih 1 gudang/cabang.' }, { status: 400 });
+    }
     const passwordHash = await bcrypt.hash(String(b.password), 10);
     const { data, error } = await supabaseServer
       .from('pos_users')
@@ -58,6 +61,14 @@ export async function PATCH(req) {
     if (b.name !== undefined) updates.name = String(b.name).trim();
     if (b.role !== undefined) updates.role = b.role;
     if (b.outlet_id !== undefined) updates.outlet_id = b.outlet_id ? Number(b.outlet_id) : null;
+
+    const targetRole = updates.role || (await supabaseServer.from('pos_users').select('role').eq('id', Number(b.id)).single()).data?.role;
+    const targetOutlet = updates.outlet_id !== undefined
+      ? updates.outlet_id
+      : (await supabaseServer.from('pos_users').select('outlet_id').eq('id', Number(b.id)).single()).data?.outlet_id;
+    if (targetRole !== 'pos_super_admin' && !targetOutlet) {
+      return NextResponse.json({ error: 'Untuk role Kasir / Kepala Cabang, wajib terikat ke 1 gudang/cabang.' }, { status: 400 });
+    }
     if (b.is_active !== undefined) updates.is_active = Boolean(b.is_active);
     if (b.password) {
       updates.password_hash = await bcrypt.hash(String(b.password), 10);

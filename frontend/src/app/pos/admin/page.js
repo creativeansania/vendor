@@ -735,13 +735,20 @@ export default function PosAdminPage() {
                     </select>
                   </div>
                   <div>
-                    <label className="pos-label">Cabang Ditugaskan</label>
+                    <label className="pos-label">
+                      Gudang / Cabang {userForm.role !== 'pos_super_admin' ? '(Wajib 1 Gudang)' : '(Opsional)'}
+                    </label>
                     <select
                       className="pos-select"
                       value={userForm.outlet_id}
                       onChange={(e) => setUserForm({ ...userForm, outlet_id: e.target.value })}
+                      required={userForm.role !== 'pos_super_admin'}
                     >
-                      <option value="">-- Semua / Tidak Terikat --</option>
+                      <option value="">
+                        {userForm.role === 'pos_super_admin'
+                          ? '-- Semua Gudang (Super Admin) --'
+                          : '-- Pilih 1 Gudang / Cabang --'}
+                      </option>
                       {outlets.map((o) => (
                         <option key={o.id} value={o.id}>
                           [{o.code}] {o.name}
