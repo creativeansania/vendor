@@ -1033,7 +1033,7 @@ export default function PosCashierPage() {
                     autoFocus
                   />
                   <div style={{ marginTop: 10, fontSize: 12.5, color: '#475569' }}>
-                    Nominal pembayaran otomatis pas sebesar <strong>{formatIDR(cartSummary.grandTotal)}</strong> dan akan dicatat ke Bank Journal Odoo Texansa.
+                    Nominal pembayaran otomatis pas sebesar <strong>{formatIDR(cartSummary.grandTotal)}</strong> dan akan dicatat ke Bank Journal Odoo KSS Retail Store.
                   </div>
                 </div>
               )}

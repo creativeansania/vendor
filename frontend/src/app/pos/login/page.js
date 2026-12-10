@@ -56,10 +56,10 @@ export default function PosLoginPage() {
             <Store size={28} />
           </div>
           <h1 style={{ margin: 0, fontSize: 22, fontWeight: 800, color: '#1E293B' }}>
-            TEXANSA POS
+            KSS RETAIL POS
           </h1>
           <p style={{ margin: '4px 0 0', fontSize: 13, color: '#64748B' }}>
-            Masuk untuk membuka kasir cabang
+            Masuk untuk membuka kasir toko
           </p>
         </div>
 
@@ -86,7 +86,7 @@ export default function PosLoginPage() {
             <input
               type="email"
               className="pos-input"
-              placeholder="kasir@texansa.id"
+              placeholder="kasir@kantiss.com"
               value={email}
               onChange={(e) => setEmail(e.target.value)}
               required
@@ -127,7 +127,7 @@ export default function PosLoginPage() {
             color: '#94A3B8'
           }}
         >
-          Terintegrasi Odoo Company TEXANSA
+          Terintegrasi Odoo — KSS Retail Store
         </div>
       </div>
     </div>

@@ -21,7 +21,7 @@ const EMPTY_OUTLET = {
   address: '',
   phone: '',
   receipt_header: '',
-  receipt_footer: 'Terima kasih telah berbelanja di Texansa!',
+  receipt_footer: 'Terima kasih telah berbelanja!',
   odoo_warehouse_id: '',
   odoo_warehouse_code: '',
   odoo_stock_location_id: '',
@@ -289,10 +289,10 @@ export default function PosAdminPage() {
           <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 10 }}>
             <div>
               <h1 style={{ margin: 0, fontSize: 20, fontWeight: 800 }}>
-                Admin Texansa POS — Cabang, Pricelist & User Kasir
+                Admin KSS Retail POS — Toko, Pricelist & User Kasir
               </h1>
               <p style={{ margin: '2px 0 0', fontSize: 13, color: '#64748B' }}>
-                Hubungkan setiap cabang POS ke Warehouse, Lokasi Stok, Pricelist, dan Journal di Odoo Company TEXANSA (#11).
+                Hubungkan setiap toko POS ke Warehouse, Lokasi Stok, Pricelist, dan Journal di Odoo Company KSS RETAIL STORE (#11).
               </p>
             </div>
             <div style={{ display: 'flex', gap: 8 }}>
@@ -334,7 +334,7 @@ export default function PosAdminPage() {
           {activeTab === 'outlets' && (
             <div className="pos-card">
               <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 12 }}>
-                <strong style={{ fontSize: 15 }}>Daftar Outlet & Mapping Odoo TEXANSA</strong>
+                <strong style={{ fontSize: 15 }}>Daftar Outlet & Mapping Odoo KSS RETAIL STORE</strong>
                 <button type="button" className="pos-btn pos-btn-primary" onClick={openNewOutlet}>
                   <Plus size={15} /> Tambah Cabang
                 </button>
@@ -489,7 +489,7 @@ export default function PosAdminPage() {
             <form onSubmit={handleSaveOutlet}>
               <div className="pos-modal-body">
                 <div>
-                  <label className="pos-label">Pilih Warehouse Odoo (Company TEXANSA)</label>
+                  <label className="pos-label">Pilih Warehouse Odoo (Company KSS RETAIL STORE)</label>
                   <select
                     className="pos-select"
                     value={outletForm.odoo_warehouse_id}
@@ -524,7 +524,7 @@ export default function PosAdminPage() {
                       className="pos-input"
                       value={outletForm.name}
                       onChange={(e) => setOutletForm({ ...outletForm, name: e.target.value })}
-                      placeholder="Texansa Cabang Bandung"
+                      placeholder="ANSATEX BANDUNG"
                       required
                     />
                   </div>
@@ -624,7 +624,7 @@ export default function PosAdminPage() {
                       className="pos-input"
                       value={outletForm.receipt_header}
                       onChange={(e) => setOutletForm({ ...outletForm, receipt_header: e.target.value })}
-                      placeholder="TEXANSA STORE"
+                      placeholder="NAMA TOKO"
                     />
                   </div>
                   <div>

@@ -93,7 +93,7 @@ export default function ThermalReceiptModal({ order, onClose, closeLabel = 'Tran
             >
               <div className="pos-receipt-center">
                 <div className="pos-receipt-title">
-                  {outlet.receipt_header || outlet.name || 'TEXANSA POS'}
+                  {outlet.receipt_header || outlet.name || 'KSS RETAIL STORE'}
                 </div>
                 {outlet.address && <div>{outlet.address}</div>}
                 {outlet.phone && <div>Telp: {outlet.phone}</div>}
@@ -175,7 +175,6 @@ export default function ThermalReceiptModal({ order, onClose, closeLabel = 'Tran
 
               <div className="pos-receipt-center" style={{ marginTop: 4 }}>
                 <div>{outlet.receipt_footer || 'Terima kasih telah berbelanja!'}</div>
-                <div style={{ marginTop: 3, fontSize: '0.85em' }}>*** Texansa POS ***</div>
               </div>
             </div>
           </div>

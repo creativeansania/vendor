@@ -56,7 +56,7 @@ export default function PosNavbar({
     <header className="pos-navbar">
       <div className="pos-nav-left">
         <Link href={getPosHref('/')} className="pos-brand">
-          <span>TEXANSA</span>
+          <span>{isSuperAdmin ? 'KSS RETAIL' : (currentOutlet?.name || 'KSS RETAIL')}</span>
           <span className="pos-brand-badge">POS</span>
         </Link>
 
@@ -148,7 +148,7 @@ export default function PosNavbar({
           type="button"
           onClick={handleLogout}
           className="pos-nav-btn"
-          title="Keluar dari Texansa POS"
+          title="Keluar dari POS"
         >
           <LogOut size={14} />
         </button>

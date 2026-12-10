@@ -197,7 +197,7 @@ export default function PosOrdersPage() {
                 Riwayat Transaksi & Status Sync Odoo
               </h1>
               <p style={{ margin: '2px 0 0', fontSize: 13, color: '#64748B' }}>
-                Pantau dokumen SO, Delivery OUT, Invoice, dan Payment di Odoo Company TEXANSA serta cetak ulang struk.
+                Pantau dokumen SO, Delivery OUT, Invoice, dan Payment di Odoo KSS Retail Store serta cetak ulang struk.
               </p>
             </div>
             <div style={{ display: 'flex', gap: 8 }}>

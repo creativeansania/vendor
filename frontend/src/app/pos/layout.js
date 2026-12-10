@@ -1,8 +1,8 @@
 import '@/styles/pos.css';
 
 export const metadata = {
-  title: 'Texansa POS — Point of Sale',
-  description: 'Sistem Point of Sale Multi-Cabang Texansa terintegrasi Odoo'
+  title: 'KSS Retail POS — Point of Sale',
+  description: 'Sistem Point of Sale Multi-Toko KSS Retail Store terintegrasi Odoo'
 };
 
 export default function PosLayout({ children }) {
