@@ -11,6 +11,34 @@ function extractBaseLot(lotStr) {
   return String(lotStr).replace(/\s*\(\d+\)$/, '').trim() || 'Tanpa Lot';
 }
 
+/**
+ * Detects whether a stock.picking is a Return transfer:
+ * - origin starts with "Return of"
+ * - name contains "/RETURN/"
+ * - picking_type_id display name contains "(return)"
+ * - location direction is reversed (PC/SPB: VD... -> WHGB; SFP: WHGB -> VD...)
+ */
+export function isReturnPicking(picking, typeHint = 'pc') {
+  if (!picking) return false;
+  const origin = String(picking.origin || '').trim().toLowerCase();
+  const name = String(picking.name || '').trim().toUpperCase();
+  const ptName = Array.isArray(picking.picking_type_id)
+    ? String(picking.picking_type_id[1] || '').toLowerCase()
+    : '';
+  if (origin.startsWith('return of')) return true;
+  if (name.includes('/RETURN/')) return true;
+  if (ptName.includes('(return)')) return true;
+
+  const src = Array.isArray(picking.location_id) ? String(picking.location_id[1] || '').toUpperCase() : '';
+  const dest = Array.isArray(picking.location_dest_id) ? String(picking.location_dest_id[1] || '').toUpperCase() : '';
+  if (typeHint === 'pc') {
+    if (dest.startsWith('WHGB') && src && !src.startsWith('WHGB')) return true;
+  } else if (typeHint === 'sfp') {
+    if (src.startsWith('WHGB') && dest && !dest.startsWith('WHGB')) return true;
+  }
+  return false;
+}
+
 async function reconcileAndBuildRollLines(wipId, wip, moName, pcMoveLines) {
   const rawRollLines = wip.x_studio_detail_roll_kain && wip.x_studio_detail_roll_kain.length > 0
     ? await adminOdooClient._callObject('x_monitoring_wip_vendo_line_4c93a', 'read', [
@@ -190,40 +218,99 @@ export async function syncWipFromPickings(wipId, moId, { preloadedMo = null, pre
     const allPickings = pickingIds.length > 0
       ? await adminOdooClient._callObject('stock.picking', 'read', [
           pickingIds,
-          ['id', 'name', 'state', 'origin', 'date_done', 'move_line_ids', 'picking_type_id']
+          ['id', 'name', 'state', 'origin', 'date_done', 'move_line_ids', 'picking_type_id', 'location_id', 'location_dest_id']
         ])
       : [];
 
     const donePickings = allPickings.filter((p) => p.state === 'done');
-    const donePcSpb = donePickings
+    const donePcSpbFromMo = donePickings
       .filter((p) => (p.name || '').includes('/PC/') || (p.name || '').includes('/SPB/'))
       .sort((a, b) => (new Date(a.date_done || 0) - new Date(b.date_done || 0)) || (a.id - b.id));
 
-    const pcMoveLineIds = [...new Set(donePcSpb.flatMap((p) => p.move_line_ids || []))];
+    const outboundPcSpb = [];
+    const returnPcSpbMap = new Map();
+    for (const p of donePcSpbFromMo) {
+      if (isReturnPicking(p, 'pc')) {
+        returnPcSpbMap.set(p.id, p);
+      } else {
+        outboundPcSpb.push(p);
+      }
+    }
 
-    let kainQty = 0.0;
-    let totalMaterialQty = 0.0;
+    // Discover any DONE return pickings referencing our outbound PC/SPB (e.g. "Return of VDKWS/PC/05623")
+    // even if not linked directly in this backorder MO's picking_ids!
+    const outboundPcNames = outboundPcSpb.map((p) => p.name).filter(Boolean);
+    if (outboundPcNames.length > 0) {
+      const expectedReturnOrigins = outboundPcNames.map((n) => `Return of ${n}`);
+      try {
+        const extraReturns = await adminOdooClient._callObject('stock.picking', 'search_read', [
+          [
+            ['state', '=', 'done'],
+            ['origin', 'in', expectedReturnOrigins]
+          ]
+        ], {
+          fields: ['id', 'name', 'state', 'origin', 'date_done', 'move_line_ids', 'picking_type_id', 'location_id', 'location_dest_id']
+        });
+        for (const r of extraReturns || []) {
+          if (!returnPcSpbMap.has(r.id)) {
+            returnPcSpbMap.set(r.id, r);
+          }
+        }
+      } catch (retErr) {
+        console.warn(`[WipSyncService] Non-fatal PC/SPB return lookup warning for ${moName}: ${retErr.message}`);
+      }
+    }
+
+    const returnPcSpb = Array.from(returnPcSpbMap.values());
+    const donePcSpb = [...outboundPcSpb, ...returnPcSpb];
+
+    const outboundMoveLineIds = [...new Set(outboundPcSpb.flatMap((p) => p.move_line_ids || []))];
+    const returnMoveLineIds = [...new Set(returnPcSpb.flatMap((p) => p.move_line_ids || []))];
+
+    let outboundKainQty = 0.0;
+    let outboundMaterialQty = 0.0;
+    let returnKainQty = 0.0;
+    let returnMaterialQty = 0.0;
     let pcMoveLines = [];
 
-    if (pcMoveLineIds.length > 0) {
+    if (outboundMoveLineIds.length > 0) {
       pcMoveLines = await adminOdooClient._callObject('stock.move.line', 'read', [
-        pcMoveLineIds,
+        outboundMoveLineIds,
         ['id', 'product_id', 'lot_id', 'quantity', 'product_uom_id']
       ]);
 
       const activeMoveLines = (pcMoveLines || []).filter((l) => (parseFloat(l.quantity) || 0) > 0);
       for (const l of activeMoveLines) {
         const q = parseFloat(l.quantity) || 0.0;
-        totalMaterialQty += q;
+        outboundMaterialQty += q;
         const prodName = l.product_id && l.product_id[1] ? l.product_id[1] : '';
         const uomName = Array.isArray(l.product_uom_id) ? l.product_uom_id[1] : '';
         if (classifyMaterialLine(prodName, uomName) === 'kain') {
-          kainQty += q;
+          outboundKainQty += q;
         }
       }
     }
 
-    const accsQty = Math.max(0, totalMaterialQty - kainQty);
+    if (returnMoveLineIds.length > 0) {
+      const retMoveLines = await adminOdooClient._callObject('stock.move.line', 'read', [
+        returnMoveLineIds,
+        ['id', 'product_id', 'lot_id', 'quantity', 'product_uom_id']
+      ]);
+      for (const l of (retMoveLines || []).filter((x) => (parseFloat(x.quantity) || 0) > 0)) {
+        const q = parseFloat(l.quantity) || 0.0;
+        returnMaterialQty += q;
+        const prodName = l.product_id && l.product_id[1] ? l.product_id[1] : '';
+        const uomName = Array.isArray(l.product_uom_id) ? l.product_uom_id[1] : '';
+        if (classifyMaterialLine(prodName, uomName) === 'kain') {
+          returnKainQty += q;
+        }
+      }
+    }
+
+    const kainQty = Math.max(0, Math.round((outboundKainQty - returnKainQty) * 100) / 100);
+    const totalMaterialQty = Math.max(0, Math.round((outboundMaterialQty - returnMaterialQty) * 100) / 100);
+    const accsQty = Math.max(0, Math.round((totalMaterialQty - kainQty) * 100) / 100);
+    // Only outbound (non-return) PC/SPB move lines build roll lines so returned fabric is never duplicated as new rolls
     const { existingRollLines, newRollLines, rollCommands } = await reconcileAndBuildRollLines(wipId, wip, moName, pcMoveLines);
 
     // --- Accurate SFP Finished Goods Calculation ---
@@ -296,7 +383,24 @@ export async function syncWipFromPickings(wipId, moId, { preloadedMo = null, pre
     const sfpPickingIds = [];
 
     if (matchingSfpLines.length > 0) {
-      sfpQtyMasuk = Math.round(matchingSfpLines.reduce((sum, l) => sum + (parseFloat(l.quantity) || 0.0), 0.0) * 100) / 100;
+      // Check picking metadata so SFP Return transfers subtract qty instead of adding
+      const uniqueSfpPickIds = [...new Set(matchingSfpLines.map((l) => l.picking_id?.[0]).filter(Boolean))];
+      const sfpPickMeta = uniqueSfpPickIds.length > 0
+        ? await adminOdooClient._callObject('stock.picking', 'read', [
+            uniqueSfpPickIds,
+            ['id', 'name', 'origin', 'picking_type_id', 'location_id', 'location_dest_id']
+          ])
+        : [];
+      const sfpReturnIdSet = new Set(
+        (sfpPickMeta || []).filter((p) => isReturnPicking(p, 'sfp')).map((p) => p.id)
+      );
+
+      const rawSfpNet = matchingSfpLines.reduce((sum, l) => {
+        const q = parseFloat(l.quantity) || 0.0;
+        const pId = l.picking_id?.[0];
+        return sum + (sfpReturnIdSet.has(pId) ? -q : q);
+      }, 0.0);
+      sfpQtyMasuk = Math.max(0, Math.round(rawSfpNet * 100) / 100);
 
       const pickingsMap = new Map();
       for (const l of matchingSfpLines) {

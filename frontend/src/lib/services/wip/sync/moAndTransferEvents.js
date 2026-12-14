@@ -255,6 +255,41 @@ export async function onTransferDone(pickingId) {
     moIds.push(picking.x_studio_manufacturing_order[0]);
   }
 
+  // If this picking is a Return ("Return of VDKWS/PC/05623"), also resolve ALL MOs linked to the original picking
+  // so every backorder row in the SPK Induk family gets recalculated with the returned fabric subtracted!
+  const returnMatch = String(picking.origin || '').trim().match(/^Return of\s+(.+)$/i);
+  if (returnMatch && returnMatch[1]) {
+    const origPickName = returnMatch[1].trim();
+    try {
+      const origPicks = await adminOdooClient._callObject('stock.picking', 'search_read', [
+        [['name', '=', origPickName]]
+      ], { fields: ['id', 'x_studio_manufacturing_order', 'reference_ids'], limit: 5 });
+      if (origPicks && origPicks.length > 0) {
+        const origIds = origPicks.map((p) => p.id);
+        const origRefIds = [...new Set(origPicks.flatMap((p) => p.reference_ids || []))];
+        for (const op of origPicks) {
+          if (op.x_studio_manufacturing_order) moIds.push(op.x_studio_manufacturing_order[0]);
+        }
+        if (origRefIds.length > 0) {
+          const linkedMos = await adminOdooClient._callObject('mrp.production', 'search_read', [
+            [['reference_ids', 'in', origRefIds]]
+          ], { fields: ['id'] });
+          if (linkedMos && linkedMos.length > 0) {
+            moIds.push(...linkedMos.map((m) => m.id));
+          }
+        }
+        const linkedWips = await adminOdooClient._callObject('x_monitoring_wip_vendo', 'search_read', [
+          [['x_studio_daftar_transfer', 'in', [...origIds, id]]]
+        ], { fields: ['x_studio_manufacturing_order'] });
+        for (const w of linkedWips || []) {
+          if (w.x_studio_manufacturing_order?.[0]) moIds.push(w.x_studio_manufacturing_order[0]);
+        }
+      }
+    } catch (retLookupErr) {
+      console.warn(`[WipSyncService] Non-fatal return origin MO lookup warning: ${retLookupErr.message}`);
+    }
+  }
+
   if (moIds.length === 0 && picking.reference_ids && picking.reference_ids.length > 0) {
     const refMos = await adminOdooClient._callObject('mrp.production', 'search_read', [
       [['reference_ids', 'in', picking.reference_ids]]
