@@ -38,9 +38,11 @@ async function ensureTargetLot(lotName, productId, targetCompanyId, ctx) {
     [[
       ['name', '=', lotName],
       ['product_id', '=', productId],
+      '|',
       ['company_id', '=', targetCompanyId],
+      ['company_id', '=', false],
     ]],
-    { fields: ['id', 'name'], limit: 1, context: ctx }
+    { fields: ['id', 'name', 'company_id'], limit: 1, context: ctx }
   );
   if (existing.length > 0) return existing[0].id;
 
