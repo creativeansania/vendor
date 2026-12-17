@@ -1,27 +1,27 @@
 import { adminOdooClient } from '../odoo/odooClient.js';
 
 const COMPANY_KSS = 1; // PT. KANTI SEHATI SUKSES
-const COMPANY_RETAIL = 11; // KSS RETAIL STORE
+const COMPANY_RETAIL = 11; // ANSATEX
 const PARTNER_KSS = 1; // PT. KANTI SEHATI SUKSES partner_id
-const PARTNER_RETAIL = 14334; // KSS RETAIL STORE partner_id
+const PARTNER_RETAIL = 14334; // ANSATEX partner_id
 const TRANSIT_LOCATION_ID = 6; // Virtual Locations/Inter-company transit
 
 const ROUTES = {
-  // Gedebage (PT. KSS) -> ANSATEX (KSS RETAIL STORE)
+  // Gedebage (PT. KSS) -> ANSATEX
   KANS: {
     sourceCompanyId: COMPANY_KSS,
     targetCompanyId: COMPANY_RETAIL,
-    targetCompanyName: 'KSS RETAIL STORE',
+    targetCompanyName: 'ANSATEX',
     sourceCompanyName: 'PT. KANTI SEHATI SUKSES',
     targetSequenceCode: 'TGB',
     targetPartnerId: PARTNER_KSS,
   },
-  // ANSATEX (KSS RETAIL STORE) -> Gedebage (PT. KSS)
+  // ANSATEX -> Gedebage (PT. KSS)
   RGB: {
     sourceCompanyId: COMPANY_RETAIL,
     targetCompanyId: COMPANY_KSS,
     targetCompanyName: 'PT. KANTI SEHATI SUKSES',
-    sourceCompanyName: 'KSS RETAIL STORE',
+    sourceCompanyName: 'ANSATEX',
     targetSequenceCode: 'RANS',
     targetPartnerId: PARTNER_RETAIL,
   },
