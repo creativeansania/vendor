@@ -246,70 +246,40 @@ async function main() {
     negToApply.push({ row: r, targetLotId, existingQty: existing ? roundQty(existing.quantity) : 0 });
   }
 
-  console.log(`\nStep 4: Applying ${negToApply.length} negative stock rows into ANSX/Stock (773)...`);
-  if (negToApply.length > 0) {
-    // Use clean stock.picking (ANSX/Stock -> Inventory adjustment [769]) in batches of 100 so Odoo creates exact negative quants cleanly!
-    const createdNegPickingIds = [];
-    for (let i = 0; i < negToApply.length; i += 100) {
-      const batch = negToApply.slice(i, i + 100);
-      const batchNo = Math.floor(i / 100) + 1;
-      const pickId = await exec('stock.picking', 'create', [{
-        picking_type_id: ANSX_INT_TYPE_ID,
-        company_id: COMPANY_RETAIL,
-        location_id: ANSX_STOCK_LOC_ID,
-        location_dest_id: CO11_INV_ADJ_LOC_ID,
-        origin: `MIGRASI-WHSX-NEG-BATCH-${batchNo}`,
-      }], { context: ctxRetail });
+  console.log(`\nStep 4: Applying ${negToApply.length} negative stock rows into ANSX/Stock (773) via stock.quant...`);
+  // Clean up any unfinished previous MIGRASI-WHSX-NEG-BATCH-* draft/confirmed pickings
+  const staleNegPickings = await exec('stock.picking', 'search', [[
+    ['company_id', '=', COMPANY_RETAIL],
+    ['origin', 'like', 'MIGRASI-WHSX-NEG-BATCH-%'],
+    ['state', 'not in', ['done', 'cancel']],
+  ]], { context: ctxRetail });
+  if (staleNegPickings.length > 0) {
+    await exec('stock.picking', 'action_cancel', [staleNegPickings], { context: ctxRetail });
+    await exec('stock.picking', 'unlink', [staleNegPickings], { context: ctxRetail });
+    console.log(`  Cleaned up ${staleNegPickings.length} unfinished previous negative-batch picking(s).`);
+  }
 
-      // Create moves & move lines
-      const movesToCreate = batch.map(item => ({
-        picking_id: pickId,
-        company_id: COMPANY_RETAIL,
-        product_id: item.row.product_id,
-        product_uom_qty: roundQty(Math.abs(item.row.quantity - item.existingQty)),
-        product_uom: item.row.uom_id,
-        location_id: ANSX_STOCK_LOC_ID,
-        location_dest_id: CO11_INV_ADJ_LOC_ID,
-        origin: `MIGRASI-WHSX-NEG-BATCH-${batchNo}`,
-      }));
-      const createdMoveIds = await exec('stock.move', 'create', [movesToCreate], { context: ctxRetail });
-      const moveIdsArr = Array.isArray(createdMoveIds) ? createdMoveIds : [createdMoveIds];
-
-      await exec('stock.picking', 'action_confirm', [[pickId]], { context: ctxRetail });
-
-      // Unlink any auto-created move lines and write exact lot + qty
-      const autoMls = await exec('stock.move.line', 'search', [[['picking_id', '=', pickId]]], { context: ctxRetail });
-      if (autoMls.length > 0) {
-        await exec('stock.move.line', 'unlink', [autoMls], { context: ctxRetail });
-      }
-
-      const mlsToCreate = batch.map((item, idx) => {
-        const ml = {
-          picking_id: pickId,
-          move_id: moveIdsArr[idx],
-          company_id: COMPANY_RETAIL,
+  for (let i = 0; i < negToApply.length; i += 50) {
+    const batch = negToApply.slice(i, i + 50);
+    const quantIds = [];
+    for (const item of batch) {
+      const existing = ansxMap2.get(`${item.row.product_id}::${item.targetLotId || 0}`);
+      if (existing) {
+        await exec('stock.quant', 'write', [[existing.id], { inventory_quantity: item.row.quantity }], { context: invCtx11 });
+        quantIds.push(existing.id);
+      } else {
+        const vals = {
           product_id: item.row.product_id,
-          product_uom_id: item.row.uom_id,
           location_id: ANSX_STOCK_LOC_ID,
-          location_dest_id: CO11_INV_ADJ_LOC_ID,
-          quantity: roundQty(Math.abs(item.row.quantity - item.existingQty)),
+          inventory_quantity: item.row.quantity,
         };
-        if (item.targetLotId) {
-          ml.lot_id = item.targetLotId;
-          ml.lot_name = item.row.lot_name;
-        }
-        return ml;
-      });
-      await exec('stock.move.line', 'create', [mlsToCreate], { context: ctxRetail });
-
-      // Validate picking directly (moves out to Inventory adjustment -> produces exact negative quant in ANSX/Stock!)
-      await exec('stock.picking', 'button_validate', [[pickId]], {
-        context: { ...ctxRetail, skip_backorder: true, skip_sms: true },
-      });
-      createdNegPickingIds.push(pickId);
-      console.log(`  Validated negative stock batch #${batchNo} (picking #${pickId}, rows ${i + 1}..${i + batch.length} / ${negToApply.length})`);
+        if (item.targetLotId) vals.lot_id = item.targetLotId;
+        const qid = await exec('stock.quant', 'create', [vals], { context: invCtx11 });
+        quantIds.push(qid);
+      }
     }
-    snapshot.neg_migration_picking_ids = createdNegPickingIds;
+    await exec('stock.quant', 'action_apply_inventory', [quantIds], { context: invCtx11 });
+    console.log(`  Applied negative rows ${i + 1}..${i + batch.length} / ${negToApply.length}`);
   }
 
   // 6. Zero ALL non-zero quants in WHSX/Stock (188, PT. KSS)
