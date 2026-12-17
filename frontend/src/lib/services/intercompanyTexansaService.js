@@ -302,6 +302,19 @@ export const intercompanyTexansaService = {
       }
     }
 
+    // Full-Auto: immediately validate target Receipt so stock enters destination warehouse right away
+    let autoValidated = false;
+    let validateError = null;
+    try {
+      await exec('stock.picking', 'button_validate', [[targetPickingId]], {
+        context: { ...targetCtx, skip_backorder: true, skip_sms: true },
+      });
+      autoValidated = true;
+    } catch (err) {
+      validateError = err.message || String(err);
+      console.error(`[IntercompanyTexansa] Auto-validate failed on picking #${targetPickingId}:`, validateError);
+    }
+
     const created = (await exec(
       'stock.picking',
       'search_read',
@@ -309,24 +322,30 @@ export const intercompanyTexansaService = {
       { fields: ['id', 'name', 'state'], context: targetCtx }
     ))[0];
 
+    const statusDesc = autoValidated && created.state === 'done'
+      ? 'otomatis tervalidasi (Done)'
+      : `status ${created.state}${validateError ? ` — auto-validate gagal: ${validateError}` : ''}`;
+
     await postChatterNote(
       srcPicking.id,
-      `<p><b>[Auto Inter-Company]</b> Dokumen penerimaan otomatis dibuat di <b>${route.targetCompanyName}</b> (${targetType.name}): <b>${created.name}</b> (Status: <b>${created.state}</b>, ${srcMoveLines.length} baris). Menunggu validasi fisik oleh penerima.</p>`,
+      `<p><b>[Auto Inter-Company]</b> Dokumen penerimaan otomatis dibuat di <b>${route.targetCompanyName}</b> (${targetType.name}): <b>${created.name}</b> — <b>${statusDesc}</b> (${srcMoveLines.length} baris).</p>`,
       route.sourceCompanyId
     );
     await postChatterNote(
       targetPickingId,
-      `<p><b>[Auto Inter-Company]</b> Dibuat otomatis dari pengiriman <b>${srcPicking.name}</b> (${route.sourceCompanyName}). Qty &amp; Lot sudah diisi sesuai pengiriman — silakan cek fisik barang lalu klik <b>Validate</b>.</p>`,
+      `<p><b>[Auto Inter-Company]</b> Dibuat &amp; diproses otomatis dari pengiriman <b>${srcPicking.name}</b> (${route.sourceCompanyName}) — <b>${statusDesc}</b>.</p>`,
       route.targetCompanyId
     );
 
     return {
-      status: 'created',
+      status: autoValidated && created.state === 'done' ? 'created_and_done' : 'created',
       sourcePicking: srcPicking.name,
       targetPickingType: targetType.name,
       targetPickingId: created.id,
       targetPickingName: created.name,
       targetState: created.state,
+      autoValidated,
+      validateError,
       linesCreated: srcMoveLines.length,
     };
   },

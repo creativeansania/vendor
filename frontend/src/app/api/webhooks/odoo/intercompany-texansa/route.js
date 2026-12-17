@@ -99,7 +99,7 @@ export async function GET() {
   return NextResponse.json({
     ok: true,
     webhook: 'intercompany-texansa',
-    mode: 'semi-auto',
+    mode: 'full-auto-done',
     routes: ['KTX (GUDANG SUSANTEX -> TEXANSA)', 'RSX (TEXANSA -> GUDANG SUSANTEX)'],
   });
 }
