@@ -120,6 +120,7 @@ export const intercompanyAnsatexService = {
           'scheduled_date',
           'note',
           'move_ids',
+          'x_tujuan_gudang_kss',
         ],
         context: allCompaniesCtx,
       }
@@ -162,33 +163,74 @@ export const intercompanyAnsatexService = {
       default_company_id: route.targetCompanyId,
     };
 
-    // Resolve target Operation Type dynamically by sequence_code + company
-    const targetTypes = await exec(
-      'stock.picking.type',
-      'search_read',
-      [[
-        ['sequence_code', '=', route.targetSequenceCode],
-        ['company_id', '=', route.targetCompanyId],
-        ['active', '=', true],
-      ]],
-      {
-        fields: ['id', 'name', 'default_location_src_id', 'default_location_dest_id'],
-        limit: 1,
-        context: targetCtx,
-      }
-    );
+    // Resolve target Operation Type & destination location dynamically:
+    // - For KANS (PT. KSS -> ANSATEX): always ANSATEX: Terima dari PT. KSS (TGB)
+    // - For RGB  (ANSATEX -> PT. KSS / Pabrik, Opsi 2B):
+    //     * If x_tujuan_gudang_kss is empty or 'WHGB' -> GUDANG GEDEBAGE: Terima dari ANSATEX (RANS)
+    //     * If another PT. KSS warehouse/factory (e.g. 'PBSS', 'PBJC', 'WHRDM') -> that factory's own Receipts (in_type_id) & lot_stock_id!
+    let targetTypeId = null;
+    let targetTypeName = '';
+    let targetSrcLocId = TRANSIT_LOCATION_ID;
+    let targetDestLocId = null;
+    let targetWarehouseLabel = route.targetCompanyName;
 
-    if (targetTypes.length === 0) {
-      throw new Error(
-        `Target picking type sequence_code="${route.targetSequenceCode}" not found in company ${route.targetCompanyId}`
+    const selectedDestCode = seqCode === 'RGB' ? (srcPicking.x_tujuan_gudang_kss || 'WHGB') : null;
+
+    if (seqCode === 'RGB' && selectedDestCode && selectedDestCode !== 'WHGB') {
+      const destWhs = await exec(
+        'stock.warehouse',
+        'search_read',
+        [[
+          ['code', '=', selectedDestCode],
+          ['company_id', '=', route.targetCompanyId],
+          ['active', '=', true],
+        ]],
+        { fields: ['id', 'name', 'code', 'in_type_id', 'lot_stock_id'], limit: 1, context: targetCtx }
       );
+      if (destWhs.length === 0) {
+        throw new Error(`Destination warehouse code="${selectedDestCode}" not found in PT. KSS`);
+      }
+      const destWh = destWhs[0];
+      if (!destWh.in_type_id || !destWh.lot_stock_id) {
+        throw new Error(`Destination warehouse ${destWh.name} (${destWh.code}) missing in_type_id or lot_stock_id`);
+      }
+      targetTypeId = destWh.in_type_id[0];
+      targetTypeName = destWh.in_type_id[1];
+      targetSrcLocId = TRANSIT_LOCATION_ID;
+      targetDestLocId = destWh.lot_stock_id[0];
+      targetWarehouseLabel = `${destWh.name} (${destWh.code})`;
+    } else {
+      const targetTypes = await exec(
+        'stock.picking.type',
+        'search_read',
+        [[
+          ['sequence_code', '=', route.targetSequenceCode],
+          ['company_id', '=', route.targetCompanyId],
+          ['active', '=', true],
+        ]],
+        {
+          fields: ['id', 'name', 'default_location_src_id', 'default_location_dest_id'],
+          limit: 1,
+          context: targetCtx,
+        }
+      );
+
+      if (targetTypes.length === 0) {
+        throw new Error(
+          `Target picking type sequence_code="${route.targetSequenceCode}" not found in company ${route.targetCompanyId}`
+        );
+      }
+
+      const targetType = targetTypes[0];
+      targetTypeId = targetType.id;
+      targetTypeName = targetType.name;
+      targetSrcLocId = targetType.default_location_src_id?.[0] || TRANSIT_LOCATION_ID;
+      targetDestLocId = targetType.default_location_dest_id?.[0];
+      targetWarehouseLabel = seqCode === 'RGB' ? 'GUDANG GEDEBAGE (WHGB)' : 'ANSATEX (ANSX)';
     }
 
-    const targetType = targetTypes[0];
-    const targetSrcLocId = targetType.default_location_src_id?.[0] || TRANSIT_LOCATION_ID;
-    const targetDestLocId = targetType.default_location_dest_id?.[0];
     if (!targetDestLocId) {
-      throw new Error(`Target picking type #${targetType.id} has no default_location_dest_id`);
+      throw new Error(`Target picking type #${targetTypeId} has no destination stock location`);
     }
 
     // Idempotency check: has a non-cancelled mirror Receipt already been created for this source picking?
@@ -197,7 +239,7 @@ export const intercompanyAnsatexService = {
       'search_read',
       [[
         ['origin', '=', srcPicking.name],
-        ['picking_type_id', '=', targetType.id],
+        ['picking_type_id', '=', targetTypeId],
         ['company_id', '=', route.targetCompanyId],
         ['state', '!=', 'cancel'],
       ]],
@@ -261,7 +303,7 @@ export const intercompanyAnsatexService = {
       'stock.picking',
       'create',
       [{
-        picking_type_id: targetType.id,
+        picking_type_id: targetTypeId,
         company_id: route.targetCompanyId,
         partner_id: route.targetPartnerId,
         location_id: targetSrcLocId,
@@ -340,18 +382,20 @@ export const intercompanyAnsatexService = {
     // Post clear audit notes to Chatter on BOTH pickings
     await postChatterNote(
       srcPicking.id,
-      `<p><b>[Auto Inter-Company]</b> Dokumen penerimaan otomatis dibuat di <b>${route.targetCompanyName}</b>: <b>${created.name}</b> (Status: <b>${created.state}</b>, ${srcMoveLines.length} baris). Menunggu validasi fisik oleh penerima.</p>`,
+      `<p><b>[Auto Inter-Company]</b> Dokumen penerimaan otomatis dibuat di <b>${route.targetCompanyName} — ${targetWarehouseLabel}</b> (${targetTypeName}): <b>${created.name}</b> (Status: <b>${created.state}</b>, ${srcMoveLines.length} baris). Menunggu validasi fisik oleh penerima.</p>`,
       route.sourceCompanyId
     );
     await postChatterNote(
       targetPickingId,
-      `<p><b>[Auto Inter-Company]</b> Dibuat otomatis dari pengiriman <b>${srcPicking.name}</b> (${route.sourceCompanyName}). Qty &amp; Lot sudah diisi sesuai pengiriman — silakan cek fisik barang lalu klik <b>Validate</b>.</p>`,
+      `<p><b>[Auto Inter-Company]</b> Dibuat otomatis dari pengiriman <b>${srcPicking.name}</b> (${route.sourceCompanyName}) ke <b>${targetWarehouseLabel}</b>. Qty &amp; Lot sudah diisi sesuai pengiriman — silakan cek fisik barang lalu klik <b>Validate</b>.</p>`,
       route.targetCompanyId
     );
 
     return {
       status: 'created',
       sourcePicking: srcPicking.name,
+      targetWarehouse: targetWarehouseLabel,
+      targetPickingType: targetTypeName,
       targetPickingId: created.id,
       targetPickingName: created.name,
       targetState: created.state,

@@ -267,7 +267,7 @@ async function main() {
     seqPrefix: 'WHGB/KANS/',
   });
   const ptRans = await ensurePickingType({
-    name: 'Terima Retur dari ANSATEX',
+    name: 'Terima dari ANSATEX',
     sequenceCode: 'RANS',
     code: 'incoming',
     warehouseId: WH_GEDEBAGE_ID,
@@ -279,7 +279,7 @@ async function main() {
     seqPrefix: 'WHGB/RANS/',
   });
   const ptTgb = await ensurePickingType({
-    name: 'Terima dari Gedebage',
+    name: 'Terima dari PT. KSS',
     sequenceCode: 'TGB',
     code: 'incoming',
     warehouseId: WH_ANSATEX_ID,
@@ -291,7 +291,7 @@ async function main() {
     seqPrefix: 'ANSX/TGB/',
   });
   const ptRgb = await ensurePickingType({
-    name: 'Retur ke Gedebage',
+    name: 'Kirim ke PT. KSS / Pabrik',
     sequenceCode: 'RGB',
     code: 'outgoing',
     warehouseId: WH_ANSATEX_ID,
@@ -310,15 +310,89 @@ async function main() {
     { key: 'RGB', ...ptRgb },
   ];
 
-  // 4. Create / ensure 2 Odoo Webhook Automations (0 LoC!)
+  // 3b. Create / ensure Selection field `x_tujuan_gudang_kss` on stock.picking + inherited Form view (0 LoC!)
   const pickingModel = (await exec('ir.model', 'search_read', [[['model', '=', 'stock.picking']]], { fields: ['id'] }))[0];
+  const kssWhs = await exec('stock.warehouse', 'search_read', [[
+    ['company_id', '=', COMPANY_KSS],
+    ['active', '=', true],
+  ]], { fields: ['code', 'name'], order: 'code asc', context: { allowed_company_ids: [COMPANY_KSS] } });
+  const whSelection = kssWhs
+    .filter(w => /^(WH|PB)/i.test(w.code))
+    .sort((a, b) => (a.code === 'WHGB' ? -1 : b.code === 'WHGB' ? 1 : a.name.localeCompare(b.name)))
+    .map(w => [w.code, `${w.name} (${w.code})`]);
+  const selectionStr = `[${whSelection.map(([k, v]) => `('${k}', '${v.replace(/'/g, "\\'")}')`).join(', ')}]`;
+
+  const existingTujuanField = await exec('ir.model.fields', 'search_read', [[
+    ['model_id', '=', pickingModel.id],
+    ['name', '=', 'x_tujuan_gudang_kss'],
+  ]], { fields: ['id'] });
+
+  let tujuanFieldId;
+  if (existingTujuanField.length > 0) {
+    tujuanFieldId = existingTujuanField[0].id;
+    await exec('ir.model.fields', 'write', [[tujuanFieldId], {
+      field_description: 'Tujuan Gudang / Pabrik (PT. KSS)',
+      selection: selectionStr,
+    }]);
+    console.log(`[UPDATED] Field stock.picking.x_tujuan_gudang_kss (#${tujuanFieldId}, ${whSelection.length} choices)`);
+  } else {
+    tujuanFieldId = await exec('ir.model.fields', 'create', [{
+      model_id: pickingModel.id,
+      name: 'x_tujuan_gudang_kss',
+      field_description: 'Tujuan Gudang / Pabrik (PT. KSS)',
+      ttype: 'selection',
+      selection: selectionStr,
+      state: 'manual',
+    }]);
+    console.log(`[CREATED] Field stock.picking.x_tujuan_gudang_kss (#${tujuanFieldId}, ${whSelection.length} choices)`);
+  }
+
+  // Inherited form view on stock.picking (base 1653) to show x_tujuan_gudang_kss ONLY on ANSATEX: Kirim ke PT. KSS / Pabrik
+  const viewName = 'KSS ANSATEX: Tujuan Gudang / Pabrik PT. KSS on Picking Form';
+  const viewArch = `
+<data>
+  <xpath expr="//field[@name='location_dest_id']" position="after">
+    <field name="x_tujuan_gudang_kss" invisible="picking_type_id != ${ptRgb.id}" readonly="state in ['done', 'cancel']" placeholder="Default: GUDANG GEDEBAGE (WHGB)"/>
+  </xpath>
+</data>`.trim();
+  const existingView = await exec('ir.ui.view', 'search_read', [[
+    ['name', '=', viewName],
+    ['model', '=', 'stock.picking'],
+  ]], { fields: ['id'] });
+  let tujuanViewId;
+  if (existingView.length > 0) {
+    tujuanViewId = existingView[0].id;
+    await exec('ir.ui.view', 'write', [[tujuanViewId], {
+      inherit_id: 1653,
+      mode: 'extension',
+      priority: 999,
+      active: true,
+      arch_db: viewArch,
+    }]);
+    console.log(`[UPDATED] View #${tujuanViewId}: ${viewName}`);
+  } else {
+    tujuanViewId = await exec('ir.ui.view', 'create', [{
+      name: viewName,
+      model: 'stock.picking',
+      inherit_id: 1653,
+      mode: 'extension',
+      priority: 999,
+      active: true,
+      arch_db: viewArch,
+    }]);
+    console.log(`[CREATED] View #${tujuanViewId}: ${viewName}`);
+  }
+  backup.tujuan_field_id = tujuanFieldId;
+  backup.tujuan_view_id = tujuanViewId;
+
+  // 4. Create / ensure 2 Odoo Webhook Automations (0 LoC!)
   const pickingFields = await exec('ir.model.fields', 'search_read', [[
     ['model_id', '=', pickingModel.id],
-    ['name', 'in', ['state', 'name', 'picking_type_id', 'company_id']],
+    ['name', 'in', ['state', 'name', 'picking_type_id', 'company_id', 'x_tujuan_gudang_kss']],
   ]], { fields: ['id', 'name'] });
   const fieldByName = new Map(pickingFields.map(f => [f.name, f.id]));
   const stateFieldId = fieldByName.get('state');
-  const webhookFieldIds = ['name', 'state', 'picking_type_id', 'company_id']
+  const webhookFieldIds = ['name', 'state', 'picking_type_id', 'company_id', 'x_tujuan_gudang_kss']
     .map(n => fieldByName.get(n))
     .filter(Boolean);
 

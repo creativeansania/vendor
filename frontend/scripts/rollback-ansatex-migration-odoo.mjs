@@ -56,6 +56,16 @@ async function main() {
   }
   console.log('[OK] Removed webhook automations.');
 
+  // 1b. Remove custom x_tujuan_gudang_kss view & field if created
+  if (backup.tujuan_view_id) {
+    const ex = await exec('ir.ui.view', 'search', [[['id', '=', backup.tujuan_view_id]]]);
+    if (ex.length) await exec('ir.ui.view', 'unlink', [ex]);
+  }
+  if (backup.tujuan_field_id) {
+    const ex = await exec('ir.model.fields', 'search', [[['id', '=', backup.tujuan_field_id]]]);
+    if (ex.length) await exec('ir.model.fields', 'unlink', [ex]);
+  }
+
   // 2. Archive/delete 4 transit operation types
   for (const pt of backup.created_picking_types || []) {
     if (pt.id) {
