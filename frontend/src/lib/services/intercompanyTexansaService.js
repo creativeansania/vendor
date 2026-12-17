@@ -1,29 +1,29 @@
 import { adminOdooClient } from '../odoo/odooClient.js';
 
 const COMPANY_KSS = 1; // PT. KANTI SEHATI SUKSES
-const COMPANY_RETAIL = 11; // ANSATEX
+const COMPANY_TEXANSA = 11; // TEXANSA
 const PARTNER_KSS = 1; // PT. KANTI SEHATI SUKSES partner_id
-const PARTNER_RETAIL = 14334; // ANSATEX partner_id
+const PARTNER_TEXANSA = 14334; // TEXANSA partner_id
 const TRANSIT_LOCATION_ID = 6; // Virtual Locations/Inter-company transit
 
 const ROUTES = {
-  // Gedebage (PT. KSS) -> ANSATEX
-  KANS: {
+  // GUDANG SUSANTEX (PT. KSS) -> TEXANSA (WHTX)
+  KTX: {
     sourceCompanyId: COMPANY_KSS,
-    targetCompanyId: COMPANY_RETAIL,
-    targetCompanyName: 'ANSATEX',
-    sourceCompanyName: 'PT. KANTI SEHATI SUKSES',
-    targetSequenceCode: 'TGB',
+    targetCompanyId: COMPANY_TEXANSA,
+    sourceCompanyName: 'PT. KANTI SEHATI SUKSES (GUDANG SUSANTEX)',
+    targetCompanyName: 'TEXANSA',
+    targetSequenceCode: 'TSX',
     targetPartnerId: PARTNER_KSS,
   },
-  // ANSATEX -> Gedebage (PT. KSS)
-  RGB: {
-    sourceCompanyId: COMPANY_RETAIL,
+  // TEXANSA (WHTX) -> GUDANG SUSANTEX (PT. KSS)
+  RSX: {
+    sourceCompanyId: COMPANY_TEXANSA,
     targetCompanyId: COMPANY_KSS,
-    targetCompanyName: 'PT. KANTI SEHATI SUKSES',
-    sourceCompanyName: 'ANSATEX',
-    targetSequenceCode: 'RANS',
-    targetPartnerId: PARTNER_RETAIL,
+    sourceCompanyName: 'TEXANSA',
+    targetCompanyName: 'PT. KANTI SEHATI SUKSES (GUDANG SUSANTEX)',
+    targetSequenceCode: 'RTX',
+    targetPartnerId: PARTNER_TEXANSA,
   },
 };
 
@@ -72,20 +72,19 @@ async function postChatterNote(pickingId, body, companyId) {
       }
     );
   } catch (err) {
-    console.warn(`[IntercompanyAnsatex] Failed to post chatter note on picking #${pickingId}:`, err.message);
+    console.warn(`[IntercompanyTexansa] Failed to post chatter note on picking #${pickingId}:`, err.message);
   }
 }
 
-export const intercompanyAnsatexService = {
+export const intercompanyTexansaService = {
   async processDonePickings(pickingIds = []) {
     const results = [];
-
     for (const pickingId of pickingIds) {
       try {
         const res = await this.processSinglePicking(pickingId);
         results.push({ pickingId, ...res });
       } catch (err) {
-        console.error(`[IntercompanyAnsatex] Error processing picking #${pickingId}:`, err);
+        console.error(`[IntercompanyTexansa] Error processing picking #${pickingId}:`, err);
         results.push({
           pickingId,
           status: 'error',
@@ -93,15 +92,11 @@ export const intercompanyAnsatexService = {
         });
       }
     }
-
-    return {
-      processed: results.length,
-      results,
-    };
+    return { processed: results.length, results };
   },
 
   async processSinglePicking(pickingId) {
-    const allCompaniesCtx = { allowed_company_ids: [COMPANY_KSS, COMPANY_RETAIL] };
+    const allCompaniesCtx = { allowed_company_ids: [COMPANY_KSS, COMPANY_TEXANSA] };
 
     const pickings = await exec(
       'stock.picking',
@@ -120,25 +115,18 @@ export const intercompanyAnsatexService = {
           'scheduled_date',
           'note',
           'move_ids',
-          'x_tujuan_gudang_kss',
         ],
         context: allCompaniesCtx,
       }
     );
 
-    if (pickings.length === 0) {
-      return { status: 'skipped', reason: 'picking_not_found' };
-    }
+    if (pickings.length === 0) return { status: 'skipped', reason: 'picking_not_found' };
 
     const srcPicking = pickings[0];
-    if (srcPicking.state !== 'done') {
-      return { status: 'skipped', reason: `state_is_${srcPicking.state}` };
-    }
+    if (srcPicking.state !== 'done') return { status: 'skipped', reason: `state_is_${srcPicking.state}` };
 
     const srcTypeId = srcPicking.picking_type_id?.[0];
-    if (!srcTypeId) {
-      return { status: 'skipped', reason: 'missing_picking_type' };
-    }
+    if (!srcTypeId) return { status: 'skipped', reason: 'missing_picking_type' };
 
     const srcTypes = await exec(
       'stock.picking.type',
@@ -149,9 +137,7 @@ export const intercompanyAnsatexService = {
     const seqCode = srcTypes[0]?.sequence_code;
     const route = ROUTES[seqCode];
 
-    if (!route) {
-      return { status: 'skipped', reason: `unsupported_sequence_code_${seqCode}` };
-    }
+    if (!route) return { status: 'skipped', reason: `unsupported_sequence_code_${seqCode}` };
 
     const srcCompanyId = srcPicking.company_id?.[0];
     if (srcCompanyId !== route.sourceCompanyId) {
@@ -163,83 +149,42 @@ export const intercompanyAnsatexService = {
       default_company_id: route.targetCompanyId,
     };
 
-    // Resolve target Operation Type & destination location dynamically:
-    // - For KANS (PT. KSS -> ANSATEX): always ANSATEX: Terima dari PT. KSS (TGB)
-    // - For RGB  (ANSATEX -> PT. KSS / Pabrik, Opsi 2B):
-    //     * If x_tujuan_gudang_kss is empty or 'WHGB' -> GUDANG GEDEBAGE: Terima dari ANSATEX (RANS)
-    //     * If another PT. KSS warehouse/factory (e.g. 'PBSS', 'PBJC', 'WHRDM') -> that factory's own Receipts (in_type_id) & lot_stock_id!
-    let targetTypeId = null;
-    let targetTypeName = '';
-    let targetSrcLocId = TRANSIT_LOCATION_ID;
-    let targetDestLocId = null;
-    let targetWarehouseLabel = route.targetCompanyName;
+    // Resolve target Operation Type dynamically by sequence_code + company
+    const targetTypes = await exec(
+      'stock.picking.type',
+      'search_read',
+      [[
+        ['sequence_code', '=', route.targetSequenceCode],
+        ['company_id', '=', route.targetCompanyId],
+        ['active', '=', true],
+      ]],
+      {
+        fields: ['id', 'name', 'default_location_src_id', 'default_location_dest_id'],
+        limit: 1,
+        context: targetCtx,
+      }
+    );
 
-    const selectedDestCode = seqCode === 'RGB' ? (srcPicking.x_tujuan_gudang_kss || 'WHGB') : null;
-
-    if (seqCode === 'RGB' && selectedDestCode && selectedDestCode !== 'WHGB') {
-      const destWhs = await exec(
-        'stock.warehouse',
-        'search_read',
-        [[
-          ['code', '=', selectedDestCode],
-          ['company_id', '=', route.targetCompanyId],
-          ['active', '=', true],
-        ]],
-        { fields: ['id', 'name', 'code', 'in_type_id', 'lot_stock_id'], limit: 1, context: targetCtx }
+    if (targetTypes.length === 0) {
+      throw new Error(
+        `Target picking type sequence_code="${route.targetSequenceCode}" not found in company ${route.targetCompanyId}`
       );
-      if (destWhs.length === 0) {
-        throw new Error(`Destination warehouse code="${selectedDestCode}" not found in PT. KSS`);
-      }
-      const destWh = destWhs[0];
-      if (!destWh.in_type_id || !destWh.lot_stock_id) {
-        throw new Error(`Destination warehouse ${destWh.name} (${destWh.code}) missing in_type_id or lot_stock_id`);
-      }
-      targetTypeId = destWh.in_type_id[0];
-      targetTypeName = destWh.in_type_id[1];
-      targetSrcLocId = TRANSIT_LOCATION_ID;
-      targetDestLocId = destWh.lot_stock_id[0];
-      targetWarehouseLabel = `${destWh.name} (${destWh.code})`;
-    } else {
-      const targetTypes = await exec(
-        'stock.picking.type',
-        'search_read',
-        [[
-          ['sequence_code', '=', route.targetSequenceCode],
-          ['company_id', '=', route.targetCompanyId],
-          ['active', '=', true],
-        ]],
-        {
-          fields: ['id', 'name', 'default_location_src_id', 'default_location_dest_id'],
-          limit: 1,
-          context: targetCtx,
-        }
-      );
-
-      if (targetTypes.length === 0) {
-        throw new Error(
-          `Target picking type sequence_code="${route.targetSequenceCode}" not found in company ${route.targetCompanyId}`
-        );
-      }
-
-      const targetType = targetTypes[0];
-      targetTypeId = targetType.id;
-      targetTypeName = targetType.name;
-      targetSrcLocId = targetType.default_location_src_id?.[0] || TRANSIT_LOCATION_ID;
-      targetDestLocId = targetType.default_location_dest_id?.[0];
-      targetWarehouseLabel = seqCode === 'RGB' ? 'GUDANG GEDEBAGE (WHGB)' : 'ANSATEX (ANSX)';
     }
 
+    const targetType = targetTypes[0];
+    const targetSrcLocId = targetType.default_location_src_id?.[0] || TRANSIT_LOCATION_ID;
+    const targetDestLocId = targetType.default_location_dest_id?.[0];
     if (!targetDestLocId) {
-      throw new Error(`Target picking type #${targetTypeId} has no destination stock location`);
+      throw new Error(`Target picking type #${targetType.id} has no default_location_dest_id`);
     }
 
-    // Idempotency check: has a non-cancelled mirror Receipt already been created for this source picking?
+    // Idempotency check
     const existingReceipts = await exec(
       'stock.picking',
       'search_read',
       [[
         ['origin', '=', srcPicking.name],
-        ['picking_type_id', '=', targetTypeId],
+        ['picking_type_id', '=', targetType.id],
         ['company_id', '=', route.targetCompanyId],
         ['state', '!=', 'cancel'],
       ]],
@@ -256,7 +201,6 @@ export const intercompanyAnsatexService = {
       };
     }
 
-    // Fetch actual done move lines from source picking
     const srcMoveLines = await exec(
       'stock.move.line',
       'search_read',
@@ -265,16 +209,13 @@ export const intercompanyAnsatexService = {
         ['quantity', '>', 0],
       ]],
       {
-        fields: ['id', 'product_id', 'product_uom_id', 'quantity', 'lot_id', 'lot_name', 'move_id'],
+        fields: ['id', 'product_id', 'product_uom_id', 'quantity', 'lot_id', 'lot_name'],
         context: allCompaniesCtx,
       }
     );
 
-    if (srcMoveLines.length === 0) {
-      return { status: 'skipped', reason: 'no_positive_done_move_lines' };
-    }
+    if (srcMoveLines.length === 0) return { status: 'skipped', reason: 'no_positive_done_move_lines' };
 
-    // Group move lines by (product_id, product_uom_id) for clean stock.move creation
     const grouped = new Map();
     for (const ml of srcMoveLines) {
       const productId = ml.product_id[0];
@@ -283,7 +224,6 @@ export const intercompanyAnsatexService = {
       if (!grouped.has(key)) {
         grouped.set(key, {
           productId,
-          productName: ml.product_id[1],
           uomId,
           totalQty: 0,
           lines: [],
@@ -298,12 +238,11 @@ export const intercompanyAnsatexService = {
       });
     }
 
-    // Create target Receipt picking (Semi-Auto: confirmed -> Ready, awaiting physical Validate)
     const targetPickingId = await exec(
       'stock.picking',
       'create',
       [{
-        picking_type_id: targetTypeId,
+        picking_type_id: targetType.id,
         company_id: route.targetCompanyId,
         partner_id: route.targetPartnerId,
         location_id: targetSrcLocId,
@@ -315,7 +254,6 @@ export const intercompanyAnsatexService = {
       { context: targetCtx }
     );
 
-    // Create moves + exact move lines (including mirrored Lots in target company)
     const moveEntries = [];
     for (const group of grouped.values()) {
       const moveId = await exec(
@@ -336,18 +274,10 @@ export const intercompanyAnsatexService = {
       moveEntries.push({ moveId, group });
     }
 
-    // Confirm picking so Odoo moves it to Ready (assigned)
     await exec('stock.picking', 'action_confirm', [[targetPickingId]], { context: targetCtx });
 
-    // Pre-populate move lines with exact Qty and mirrored Lot/Serial numbers
     for (const { moveId, group } of moveEntries) {
-      // Remove any auto-generated placeholder move lines on this move so we write exact lots & quantities cleanly
-      const autoMls = await exec(
-        'stock.move.line',
-        'search',
-        [[['move_id', '=', moveId]]],
-        { context: targetCtx }
-      );
+      const autoMls = await exec('stock.move.line', 'search', [[['move_id', '=', moveId]]], { context: targetCtx });
       if (autoMls.length > 0) {
         await exec('stock.move.line', 'unlink', [autoMls], { context: targetCtx });
       }
@@ -379,23 +309,21 @@ export const intercompanyAnsatexService = {
       { fields: ['id', 'name', 'state'], context: targetCtx }
     ))[0];
 
-    // Post clear audit notes to Chatter on BOTH pickings
     await postChatterNote(
       srcPicking.id,
-      `<p><b>[Auto Inter-Company]</b> Dokumen penerimaan otomatis dibuat di <b>${route.targetCompanyName} — ${targetWarehouseLabel}</b> (${targetTypeName}): <b>${created.name}</b> (Status: <b>${created.state}</b>, ${srcMoveLines.length} baris). Menunggu validasi fisik oleh penerima.</p>`,
+      `<p><b>[Auto Inter-Company]</b> Dokumen penerimaan otomatis dibuat di <b>${route.targetCompanyName}</b> (${targetType.name}): <b>${created.name}</b> (Status: <b>${created.state}</b>, ${srcMoveLines.length} baris). Menunggu validasi fisik oleh penerima.</p>`,
       route.sourceCompanyId
     );
     await postChatterNote(
       targetPickingId,
-      `<p><b>[Auto Inter-Company]</b> Dibuat otomatis dari pengiriman <b>${srcPicking.name}</b> (${route.sourceCompanyName}) ke <b>${targetWarehouseLabel}</b>. Qty &amp; Lot sudah diisi sesuai pengiriman — silakan cek fisik barang lalu klik <b>Validate</b>.</p>`,
+      `<p><b>[Auto Inter-Company]</b> Dibuat otomatis dari pengiriman <b>${srcPicking.name}</b> (${route.sourceCompanyName}). Qty &amp; Lot sudah diisi sesuai pengiriman — silakan cek fisik barang lalu klik <b>Validate</b>.</p>`,
       route.targetCompanyId
     );
 
     return {
       status: 'created',
       sourcePicking: srcPicking.name,
-      targetWarehouse: targetWarehouseLabel,
-      targetPickingType: targetTypeName,
+      targetPickingType: targetType.name,
       targetPickingId: created.id,
       targetPickingName: created.name,
       targetState: created.state,

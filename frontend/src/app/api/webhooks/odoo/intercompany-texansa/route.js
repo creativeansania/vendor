@@ -1,5 +1,5 @@
 import { NextResponse, after } from 'next/server';
-import { intercompanyAnsatexService } from '@/lib/services/intercompanyAnsatexService';
+import { intercompanyTexansaService } from '@/lib/services/intercompanyTexansaService';
 import { verifyOdooWebhook } from '@/lib/webhookAuth';
 import { acquireDistributedWebhookLock } from '@/lib/services/wip/distributedWebhookLock';
 
@@ -53,7 +53,7 @@ export async function POST(req) {
     const lockResults = await Promise.all(
       ids.map(async (id) => ({
         id,
-        acquired: await acquireDistributedWebhookLock(`ic_ansatex:${id}`, LOCK_TTL_MS),
+        acquired: await acquireDistributedWebhookLock(`ic_texansa:${id}`, LOCK_TTL_MS),
       }))
     );
 
@@ -68,16 +68,16 @@ export async function POST(req) {
 
     const isSync = Boolean(payload.sync || searchParams.get('sync'));
     if (isSync) {
-      const result = await intercompanyAnsatexService.processDonePickings(pendingIds);
+      const result = await intercompanyTexansaService.processDonePickings(pendingIds);
       return NextResponse.json({ success: true, ...result });
     }
 
     after(async () => {
       try {
-        const result = await intercompanyAnsatexService.processDonePickings(pendingIds);
-        console.log('[Webhook intercompany-ansatex] Background result:', JSON.stringify(result));
+        const result = await intercompanyTexansaService.processDonePickings(pendingIds);
+        console.log('[Webhook intercompany-texansa] Background result:', JSON.stringify(result));
       } catch (err) {
-        console.error('[Webhook intercompany-ansatex] Background error:', err);
+        console.error('[Webhook intercompany-texansa] Background error:', err);
       }
     });
 
@@ -87,7 +87,7 @@ export async function POST(req) {
       pickingIds: pendingIds,
     });
   } catch (err) {
-    console.error('[Webhook intercompany-ansatex] Route error:', err);
+    console.error('[Webhook intercompany-texansa] Route error:', err);
     return NextResponse.json(
       { success: false, message: err.message || 'Internal server error' },
       { status: 500 }
@@ -98,8 +98,8 @@ export async function POST(req) {
 export async function GET() {
   return NextResponse.json({
     ok: true,
-    webhook: 'intercompany-ansatex',
+    webhook: 'intercompany-texansa',
     mode: 'semi-auto',
-    routes: ['KANS (Gedebage -> ANSATEX)', 'RGB (ANSATEX -> Gedebage)'],
+    routes: ['KTX (GUDANG SUSANTEX -> TEXANSA)', 'RSX (TEXANSA -> GUDANG SUSANTEX)'],
   });
 }
