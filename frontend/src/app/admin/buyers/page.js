@@ -311,7 +311,7 @@ export default function AdminBuyersPage() {
           </button>
           <div style={{ minWidth: 0 }}>
             <h1 style={{ fontSize: '0.98rem', margin: 0, fontWeight: 700, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
-              Link Dashboard Buyer External ({dashboards.length})
+              Link Dashboard Buyer ({dashboards.length})
             </h1>
             <p style={{ margin: 0, fontSize: '0.74rem', color: 'var(--text-secondary)' }}>
               Kelola 1 link monitoring WIP khusus per buyer · Auto-sync tiap 15 menit

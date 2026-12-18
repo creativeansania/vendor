@@ -110,7 +110,7 @@ export default function BuyerFormModal({
               {mode === 'edit' ? 'Edit Link Dashboard Buyer' : 'Buat Link Dashboard Buyer Baru'}
             </h2>
             <p style={{ margin: '2px 0 0', fontSize: '0.78rem', color: 'var(--text-secondary)' }}>
-              Pilih 1 atau lebih Customer Odoo External untuk digabung dalam 1 link monitoring.
+              Pilih 1 atau lebih Customer Odoo (External / Internal Fresh Order) untuk digabung dalam 1 link monitoring.
             </p>
           </div>
           <button
@@ -164,7 +164,7 @@ export default function BuyerFormModal({
               }}
             >
               <label style={{ fontSize: '0.8rem', fontWeight: 600, color: 'var(--text-primary)' }}>
-                Customer Odoo External ({selectedIds.length} dipilih)
+                Customer Odoo ({selectedIds.length} dipilih)
               </label>
               {selectedIds.length > 0 && (
                 <button
@@ -222,11 +222,11 @@ export default function BuyerFormModal({
             >
               {loadingPartners ? (
                 <div style={{ padding: '18px', textAlign: 'center', fontSize: '0.8rem', color: 'var(--text-muted)' }}>
-                  Memuat daftar Customer External dari Odoo...
+                  Memuat daftar Customer dari Odoo...
                 </div>
               ) : filteredPartners.length === 0 ? (
                 <div style={{ padding: '18px', textAlign: 'center', fontSize: '0.8rem', color: 'var(--text-muted)' }}>
-                  Tidak ada Customer External yang cocok.
+                  Tidak ada Customer yang cocok.
                 </div>
               ) : (
                 filteredPartners.map((p) => {
@@ -282,6 +282,7 @@ export default function BuyerFormModal({
                           </div>
                           <div style={{ fontSize: '0.72rem', color: 'var(--text-muted)' }}>
                             ID #{p.partner_id} · {p.so_count} SO · {p.line_count} item
+                            {Array.isArray(p.jenis_so) && p.jenis_so.length > 0 ? ` · ${p.jenis_so.join(', ')}` : ''}
                           </div>
                         </div>
                       </div>

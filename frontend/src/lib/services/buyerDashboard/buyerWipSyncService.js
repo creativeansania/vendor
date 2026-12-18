@@ -11,6 +11,7 @@ export const WIP_STAGES = [
 const STAGE_LABEL_BY_KEY = Object.fromEntries(WIP_STAGES.map((s) => [s.key, s.label]));
 
 const ALLOWED_SO_CATEGORIES = ['POLOS', 'DIGITAL PRINT'];
+const ALLOWED_JENIS_SO = ['Eksternal', 'Internal Fresh Order'];
 const ACTIVE_MO_STATES = new Set(['confirmed', 'progress', 'to_close']);
 const OPEN_MO_STATES = new Set(['draft', 'confirmed', 'progress', 'to_close']);
 
@@ -444,8 +445,8 @@ export function computeDashboardAggregates(items) {
 }
 
 /**
- * Sync a single buyer's live External SO WIP snapshot from Odoo.
- * Only includes SOs where x_studio_category IN ('POLOS', 'DIGITAL PRINT').
+ * Sync a single buyer's live SO WIP snapshot from Odoo.
+ * Includes Eksternal & Internal Fresh Order SOs where x_studio_category IN ('POLOS', 'DIGITAL PRINT').
  */
 export async function syncBuyerSnapshotFromOdoo(buyerConfig) {
   const startedAt = Date.now();
@@ -456,10 +457,10 @@ export async function syncBuyerSnapshotFromOdoo(buyerConfig) {
     throw new Error('Konfigurasi buyer belum memiliki Partner ID Odoo.');
   }
 
-  // 1. Fetch confirmed External non-SAMPLE Sale Orders WITH x_studio_category filled (POLOS / DIGITAL PRINT)
+  // 1. Fetch confirmed Eksternal & Internal Fresh Order non-SAMPLE Sale Orders WITH x_studio_category filled (POLOS / DIGITAL PRINT)
   const soDomain = [
     ['state', '=', 'sale'],
-    ['x_studio_jenis_so', '=', 'Eksternal'],
+    ['x_studio_jenis_so', 'in', ALLOWED_JENIS_SO],
     ['partner_id', 'in', partnerIds],
     ['name', 'not ilike', 'SAMPLE'],
     ['x_studio_category', 'in', ALLOWED_SO_CATEGORIES]
@@ -479,7 +480,7 @@ export async function syncBuyerSnapshotFromOdoo(buyerConfig) {
       'order_line'
     ],
     order: 'commitment_date asc, date_order desc',
-    limit: 500
+    limit: 1000
   });
 
   const startDateFilter = buyerConfig.start_date ? String(buyerConfig.start_date).trim() : '';
@@ -781,7 +782,7 @@ export async function syncBuyerSnapshotFromOdoo(buyerConfig) {
 }
 
 /**
- * List distinct External Buyers from Odoo confirmed non-SAMPLE External SOs (with POLOS/DIGITAL PRINT category).
+ * List distinct Buyers from Odoo confirmed non-SAMPLE SOs (Eksternal & Internal Fresh Order, with POLOS/DIGITAL PRINT category).
  */
 export async function listOdooExternalBuyers() {
   const odoo = getOdooClient();
@@ -791,15 +792,15 @@ export async function listOdooExternalBuyers() {
     [
       [
         ['state', '=', 'sale'],
-        ['x_studio_jenis_so', '=', 'Eksternal'],
+        ['x_studio_jenis_so', 'in', ALLOWED_JENIS_SO],
         ['name', 'not ilike', 'SAMPLE'],
         ['x_studio_category', 'in', ALLOWED_SO_CATEGORIES]
       ]
     ],
     {
-      fields: ['id', 'partner_id', 'date_order', 'order_line'],
+      fields: ['id', 'partner_id', 'date_order', 'x_studio_jenis_so', 'order_line'],
       order: 'date_order desc',
-      limit: 1000
+      limit: 5000
     }
   );
 
@@ -814,13 +815,20 @@ export async function listOdooExternalBuyers() {
         partner_name: pname,
         so_count: 0,
         line_count: 0,
+        jenis_so_set: new Set(),
         latest_order_date: toWibDateStr(so.date_order)
       });
     }
     const rec = byPartner.get(pid);
     rec.so_count += 1;
     rec.line_count += (so.order_line || []).length;
+    if (so.x_studio_jenis_so) rec.jenis_so_set.add(so.x_studio_jenis_so);
   }
 
-  return Array.from(byPartner.values()).sort((a, b) => b.so_count - a.so_count);
+  return Array.from(byPartner.values())
+    .map(({ jenis_so_set, ...rest }) => ({
+      ...rest,
+      jenis_so: Array.from(jenis_so_set)
+    }))
+    .sort((a, b) => b.so_count - a.so_count);
 }
