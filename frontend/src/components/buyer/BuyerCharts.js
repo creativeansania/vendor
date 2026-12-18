@@ -100,7 +100,7 @@ export default function BuyerCharts({
               Sudah selesai
             </span>
             <span className="buyer-legend-item">
-              <span className="buyer-legend-swatch" style={{ background: '#6366f1' }} />
+              <span className="buyer-legend-swatch" style={{ background: '#cbd5e1' }} />
               Sisa
             </span>
           </div>

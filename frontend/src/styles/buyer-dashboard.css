@@ -1058,12 +1058,12 @@ body:has(.buyer-portal-backdrop) {
 
 .buyer-week-sisa {
   width: 100%;
-  background: #6366f1;
+  background: #cbd5e1;
   transition: height 0.35s ease, background-color 0.15s ease;
 }
 
 .buyer-week-col:hover .buyer-week-sisa {
-  background: #4f46e5;
+  background: #94a3b8;
 }
 
 .buyer-week-done {
