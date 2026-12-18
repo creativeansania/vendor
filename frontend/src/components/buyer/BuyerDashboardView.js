@@ -138,6 +138,12 @@ export default function BuyerDashboardView({ token }) {
     loadDashboard(false);
   }, [loadDashboard]);
 
+  useEffect(() => {
+    if (data?.buyer_name) {
+      document.title = `${data.buyer_name} — Monitoring WIP Produksi`;
+    }
+  }, [data?.buyer_name]);
+
   const handleChangeFilter = useCallback((key, value) => {
     setFilters((prev) => {
       const next = { ...prev, [key]: value };
@@ -312,7 +318,9 @@ export default function BuyerDashboardView({ token }) {
       <div className="buyer-portal-container">
         {/* Header & Narrative Summary */}
         <header className="buyer-header">
-          <h1 className="buyer-title">Monitoring WIP Produksi</h1>
+          <h1 className="buyer-title">
+            Monitoring WIP Produksi — {data.buyer_name}
+          </h1>
           <p className="buyer-subtitle">
             Progres PO {data.buyer_name}, dari proses produksi hingga siap kirim.
           </p>
