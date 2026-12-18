@@ -306,13 +306,21 @@ function classifyLineStage({
 /**
  * Health status rule:
  * - Selesai: qty_po > 0 && qty_selesai >= qty_po (% Finish >= 100%)
+ *            ATAU sudah ada SPK & seluruh SPK sudah close/done (tidak ada draft/confirmed/progress/to_close)
  * - Terlambat ("Masih terdapat WIP saat lewat tgl delivery"):
  *     belum selesai && lewat Plan Delivery (daysRemaining < 0) && masih ada SPK yang belum close (hasOpenSpk)
  * - Perlu Perhatian: belum selesai && belum lewat Plan Delivery && daysRemaining <= 7 && pctFinish < 80
  * - On Track: semua kondisi lain yang belum selesai
  */
-export function classifyHealthStatus({ qtyPo, qtySelesai, pctFinish, daysRemaining, hasOpenSpk }) {
-  if (qtyPo > 0 && qtySelesai >= qtyPo) {
+export function classifyHealthStatus({
+  qtyPo,
+  qtySelesai,
+  pctFinish,
+  daysRemaining,
+  hasOpenSpk,
+  allSpkDone = false
+}) {
+  if ((qtyPo > 0 && qtySelesai >= qtyPo) || allSpkDone) {
     return 'selesai';
   }
   if (daysRemaining !== null && daysRemaining < 0 && hasOpenSpk) {
@@ -711,6 +719,7 @@ export async function syncBuyerSnapshotFromOdoo(buyerConfig) {
     const lineMos = getLineMatchedMos(soMos, prodId, matchColors);
     const relevantMos = getRelevantMos(category, lineMos, soPbMos);
     const hasOpenSpk = relevantMos.some((m) => OPEN_MO_STATES.has(m.state));
+    const allSpkDone = relevantMos.length > 0 && !hasOpenSpk;
     const hasPurchasedFabric = hasConfirmedPurchaseForLine(soPoLines, prodId, matchColors);
 
     const qtySisa = Math.max(0, Math.round((qtyPo - qtySelesai) * 100) / 100);
@@ -731,7 +740,8 @@ export async function syncBuyerSnapshotFromOdoo(buyerConfig) {
       qtySelesai,
       pctFinish,
       daysRemaining,
-      hasOpenSpk
+      hasOpenSpk,
+      allSpkDone
     });
 
     items.push({

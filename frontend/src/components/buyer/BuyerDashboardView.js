@@ -540,22 +540,22 @@ export default function BuyerDashboardView({ token }) {
               <ul>
                 <li>
                   <strong>Selesai:</strong> progres (<em>% Finish</em>) sudah mencapai ≥ 100% dari
-                  Qty PO.
+                  Qty PO, <strong>atau</strong> seluruh SPK produksi untuk warna tersebut telah
+                  ditutup (tidak ada lagi SPK berstatus <em>draft / confirmed / in progress / to
+                  close</em>).
                 </li>
                 <li>
-                  <strong>Terlambat:</strong> masih terdapat WIP saat lewat tgl delivery (belum 100%,
-                  sudah melewati <em>Plan Delivery</em>, dan masih ada SPK produksi yang belum
-                  close).
+                  <strong>Terlambat:</strong> masih terdapat WIP saat lewat tgl delivery (belum
+                  selesai, sudah melewati <em>Plan Delivery</em>, dan masih ada SPK produksi yang
+                  belum close).
                 </li>
                 <li>
-                  <strong>Perlu Perhatian:</strong> belum 100%, belum lewat <em>Plan Delivery</em>,
-                  sisa waktu ≤ 7 hari, dan progres masih di bawah 80%.
+                  <strong>Perlu Perhatian:</strong> belum selesai, belum lewat{' '}
+                  <em>Plan Delivery</em>, sisa waktu ≤ 7 hari, dan progres masih di bawah 80%.
                 </li>
                 <li>
-                  <strong>On Track:</strong> produksi masih sesuai jadwal, <em>Plan Delivery</em>{' '}
-                  belum ditetapkan (<code>—</code>), atau seluruh SPK produksi sudah close sehingga
-                  tidak ada lagi WIP aktif (misalnya hasil akhir sedikit di bawah 100% karena susut
-                  produksi).
+                  <strong>On Track:</strong> produksi masih berjalan sesuai jadwal atau{' '}
+                  <em>Plan Delivery</em> belum ditetapkan (<code>—</code>).
                 </li>
               </ul>
 
@@ -572,12 +572,11 @@ export default function BuyerDashboardView({ token }) {
                   atau progres ≥ 100%).
                 </li>
                 <li>
-                  <strong>Kenapa Tahap WIP bisa &ldquo;Close / Selesai&rdquo; tapi Status bukan
-                  &ldquo;Selesai&rdquo;?</strong> Karena <em>Tahap WIP</em> menunjukkan status
-                  pengerjaan SPK di pabrik/vendor, sedangkan <em>Status = Selesai</em> hanya muncul
-                  jika qty hasil/kirim mencapai ≥ 100% dari Qty PO. Jika SPK sudah tutup semua
-                  dengan hasil 90–99% (susut), maka Tahap WIP tampil <em>Close / Selesai</em> dan
-                  Status tampil <em>On Track</em> (bukan <em>Terlambat</em>).
+                  <strong>Keterkaitan Tahap WIP &amp; Status:</strong> apabila seluruh SPK produksi
+                  untuk warna tersebut telah <em>Done</em> (tidak ada lagi SPK aktif), maka baik{' '}
+                  <em>Tahap WIP</em> (<em>Close / Selesai</em>) maupun <em>Status</em> (
+                  <em>Selesai</em>) otomatis ditandai selesai meskipun <em>% Finish</em> sedikit di
+                  bawah 100% akibat susut produksi.
                 </li>
               </ul>
 
