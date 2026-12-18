@@ -18,7 +18,7 @@ export default function BuyerCharts({
 }) {
   const maxStageQty = Math.max(1, ...stages.map((s) => Number(s.qty_po || 0)));
   const maxWeekQty = Math.max(1, ...weekly.map((w) => Number(w.qty_po || 0)));
-  const chartHeightPx = 158;
+  const chartHeightPx = 142;
 
   const distinctYears = new Set(
     weekly.map((w) => String(w.week_start || '').slice(0, 4)).filter(Boolean)
@@ -27,75 +27,93 @@ export default function BuyerCharts({
   const hasWeekFilter = selectedWeek !== 'all';
 
   return (
-    <div className="buyer-charts-grid">
-      {/* Left Card: Posisi produksi per tahap */}
-      <section className="buyer-card">
-        <h2 className="buyer-section-title">Posisi produksi per tahap</h2>
-        <p className="buyer-section-sub">
-          Qty PO menurut tahap WIP saat ini, urut dari awal hingga selesai. Klik tahap untuk filter.
-        </p>
+    <section className="buyer-charts-grid">
+      {/* Left Card: Posisi Produksi per Tahap */}
+      <div className="buyer-card">
+        <div className="buyer-card-head">
+          <div>
+            <h2 className="buyer-section-title">Posisi Produksi per Tahap</h2>
+            <p className="buyer-section-sub">
+              Qty PO menurut tahap WIP saat ini. Klik tahap untuk memfilter.
+            </p>
+          </div>
+          <span className="buyer-tag-subtle">Interaktif</span>
+        </div>
 
         <div className="buyer-stage-list">
           {stages.map((stage) => {
             const qty = Number(stage.qty_po || 0);
-            const pctWidth = qty > 0 ? Math.max(3, Math.round((qty / maxStageQty) * 100)) : 0;
+            const pctWidth = qty > 0 ? Math.max(2, Math.round((qty / maxStageQty) * 100)) : 0;
             const isSelected = selectedStage === stage.key;
             const isDone = stage.key === 'selesai';
+            const fillClass = isSelected
+              ? 'active'
+              : qty === 0
+              ? 'empty'
+              : isDone
+              ? 'done'
+              : 'default';
 
             return (
               <button
                 key={stage.key}
                 type="button"
-                className={`buyer-stage-row ${isSelected ? 'active' : ''}`}
+                className={`buyer-stage-card ${isSelected ? 'active' : ''}`}
                 onClick={() => onToggleStage && onToggleStage(stage.key)}
                 title={`Klik untuk filter tahap ${stage.label}`}
               >
-                <span className="buyer-stage-label">{stage.label}</span>
-                <div className="buyer-stage-track-wrap">
-                  <div className="buyer-stage-bar-area">
-                    <div
-                      className={`buyer-stage-bar ${
-                        qty === 0 ? 'empty-stage' : isDone ? 'done-stage' : 'active-stage'
-                      }`}
-                      style={{ width: qty > 0 ? `${pctWidth}%` : '3px' }}
-                    />
+                <div className="buyer-stage-card-top">
+                  <div className="buyer-stage-name-wrap">
+                    <span className="buyer-stage-name">{stage.label}</span>
+                    {isSelected && <span className="buyer-stage-active-pill">Aktif</span>}
                   </div>
-                  <span className="buyer-stage-val">
-                    {formatIntId(qty)} pcs · {stage.item_count} item
-                  </span>
+                  <div className="buyer-stage-val">
+                    <span className="buyer-stage-qty">{formatIntId(qty)} pcs</span>
+                    <span style={{ color: '#cbd5e1', margin: '0 4px' }}>·</span>
+                    <span className="buyer-stage-items">{formatIntId(stage.item_count)} item</span>
+                  </div>
+                </div>
+                <div className="buyer-stage-track">
+                  <div
+                    className={`buyer-stage-fill ${fillClass}`}
+                    style={{ width: `${pctWidth}%` }}
+                  />
                 </div>
               </button>
             );
           })}
         </div>
-      </section>
+      </div>
 
-      {/* Right Card: Jadwal kirim per minggu (clickable week columns!) */}
-      <section className="buyer-card">
-        <h2 className="buyer-section-title">Jadwal kirim per minggu</h2>
-        <p className="buyer-section-sub">
-          Qty PO menurut minggu Plan Delivery (mulai Senin). Klik batang minggu untuk menyaring PO.
-        </p>
-
-        <div className="buyer-legend">
-          <span className="buyer-legend-item">
-            <span className="buyer-legend-swatch" style={{ background: '#2563eb' }} />
-            Sudah selesai
-          </span>
-          <span className="buyer-legend-item">
-            <span className="buyer-legend-swatch" style={{ background: '#cbd5e1' }} />
-            Sisa
-          </span>
+      {/* Right Card: Jadwal Kirim per Minggu */}
+      <div className="buyer-card">
+        <div className="buyer-card-head">
+          <div>
+            <h2 className="buyer-section-title">Jadwal Kirim per Minggu</h2>
+            <p className="buyer-section-sub">
+              Qty PO menurut minggu Plan Delivery (mulai Senin). Klik batang untuk filter.
+            </p>
+          </div>
+          <div className="buyer-legend">
+            <span className="buyer-legend-item">
+              <span className="buyer-legend-swatch" style={{ background: '#10b981' }} />
+              Sudah selesai
+            </span>
+            <span className="buyer-legend-item">
+              <span className="buyer-legend-swatch" style={{ background: '#6366f1' }} />
+              Sisa
+            </span>
+          </div>
         </div>
 
         {weekly.length === 0 ? (
           <div
             style={{
-              height: '180px',
+              minHeight: '185px',
               display: 'flex',
               alignItems: 'center',
               justifyContent: 'center',
-              fontSize: '0.82rem',
+              fontSize: '0.78rem',
               color: '#94a3b8'
             }}
           >
@@ -103,13 +121,13 @@ export default function BuyerCharts({
           </div>
         ) : (
           <div className="buyer-weekly-scroll">
-            <div style={{ minWidth: weekly.length > 6 ? `${weekly.length * 74}px` : '100%' }}>
+            <div style={{ minWidth: weekly.length > 6 ? `${weekly.length * 68}px` : '100%' }}>
               <div className="buyer-weekly-chart">
                 {weekly.map((w) => {
                   const total = Number(w.qty_po || 0);
                   const done = Number(w.qty_selesai_capped || 0);
                   const sisa = Number(w.qty_sisa || 0);
-                  const totalBarPx = Math.max(6, Math.round((total / maxWeekQty) * chartHeightPx));
+                  const totalBarPx = Math.max(8, Math.round((total / maxWeekQty) * chartHeightPx));
                   const donePx = total > 0 ? Math.round((done / total) * totalBarPx) : 0;
                   const sisaPx = Math.max(0, totalBarPx - donePx);
                   const isSelected = selectedWeek === w.week_start;
@@ -158,11 +176,11 @@ export default function BuyerCharts({
         )}
 
         {unscheduledCount > 0 && (
-          <p style={{ margin: '12px 0 0', fontSize: '0.75rem', color: '#94a3b8' }}>
-            Catatan: {unscheduledCount} item ({formatIntId(unscheduledQty)} pcs) belum memiliki tanggal Plan Delivery.
+          <p style={{ margin: '10px 0 0', fontSize: '0.72rem', color: '#94a3b8' }}>
+            Catatan: {formatIntId(unscheduledCount)} item ({formatIntId(unscheduledQty)} pcs) belum memiliki tanggal Plan Delivery.
           </p>
         )}
-      </section>
-    </div>
+      </div>
+    </section>
   );
 }

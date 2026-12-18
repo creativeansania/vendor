@@ -3,11 +3,8 @@
 import { useState } from 'react';
 import {
   Search,
-  Download,
-  RefreshCw,
   SlidersHorizontal,
-  X,
-  RotateCcw
+  X
 } from 'lucide-react';
 import {
   WIP_STAGES_CLIENT,
@@ -22,17 +19,18 @@ export default function BuyerFilterPanel({
   onChangeFilter,
   onResetAll,
   options,
-  activeFilterCount,
-  refreshing,
-  onRefresh,
-  onExportCsv,
-  canExport
+  activeFilterCount
 }) {
-  const [expanded, setExpanded] = useState(true);
+  // Compact & collapsed by default so KPIs, charts, and table stay immediately visible
+  const [expanded, setExpanded] = useState(false);
 
   const chips = [];
   if (filters.onlyOpen) {
-    chips.push({ key: 'onlyOpen', label: 'Belum selesai saja', onClear: () => onChangeFilter('onlyOpen', false) });
+    chips.push({
+      key: 'onlyOpen',
+      label: 'Belum selesai saja',
+      onClear: () => onChangeFilter('onlyOpen', false)
+    });
   }
   if (filters.status !== 'all') {
     chips.push({
@@ -114,8 +112,8 @@ export default function BuyerFilterPanel({
   }
 
   return (
-    <div className="buyer-filter-panel">
-      {/* Top Row: Search, Quick Toggle, Collapse Filter, Export & Refresh */}
+    <section className="buyer-filter-panel">
+      {/* Main Compact Row: Search + Controls */}
       <div className="buyer-toolbar">
         <div className="buyer-search-wrap">
           <Search size={15} className="buyer-search-icon" />
@@ -126,68 +124,76 @@ export default function BuyerFilterPanel({
             onChange={(e) => onChangeFilter('search', e.target.value)}
             placeholder="Cari No PO KSS, No PO Buyer, SKU, artikel, atau warna..."
           />
+          {filters.search && (
+            <button
+              type="button"
+              className="buyer-search-clear"
+              onClick={() => onChangeFilter('search', '')}
+              aria-label="Hapus pencarian"
+            >
+              <X size={14} />
+            </button>
+          )}
         </div>
 
-        <button
-          type="button"
-          className={`buyer-chip-btn ${filters.onlyOpen ? 'active' : ''}`}
-          onClick={() => onChangeFilter('onlyOpen', !filters.onlyOpen)}
-        >
-          Belum selesai saja
-        </button>
+        <div className="buyer-toolbar-controls">
+          <button
+            type="button"
+            className={`buyer-chip-btn ${filters.onlyOpen ? 'active' : ''}`}
+            onClick={() => onChangeFilter('onlyOpen', !filters.onlyOpen)}
+          >
+            <span className="buyer-pill-dot" />
+            Belum selesai saja
+          </button>
 
-        <button
-          type="button"
-          className={`buyer-chip-btn ${expanded ? 'active' : ''}`}
-          onClick={() => setExpanded((v) => !v)}
-          title={expanded ? 'Sembunyikan panel filter' : 'Tampilkan semua opsi filter'}
-        >
-          <SlidersHorizontal size={14} />
-          Filter
-          {activeFilterCount > 0 && (
-            <span className="buyer-filter-count-badge">{activeFilterCount}</span>
-          )}
-        </button>
+          <button
+            type="button"
+            className={`buyer-chip-btn ${expanded ? 'active' : ''}`}
+            onClick={() => setExpanded((v) => !v)}
+            title={expanded ? 'Sembunyikan filter lanjutan' : 'Tampilkan filter lanjutan'}
+          >
+            <SlidersHorizontal size={14} />
+            Filter
+            {activeFilterCount > 0 && (
+              <span className="buyer-filter-count-badge">{activeFilterCount}</span>
+            )}
+          </button>
 
-        <div style={{ display: 'flex', alignItems: 'center', gap: '6px', marginLeft: 'auto' }}>
           {activeFilterCount > 0 && (
             <button
               type="button"
-              className="buyer-chip-btn"
+              className="buyer-chip-btn ghost"
               onClick={onResetAll}
               title="Hapus semua filter aktif"
             >
-              <RotateCcw size={13} />
               Reset
             </button>
           )}
-          <button
-            type="button"
-            className="buyer-chip-btn"
-            onClick={onExportCsv}
-            disabled={!canExport}
-            title="Unduh tabel PO sesuai filter ke file CSV (Excel)"
-          >
-            <Download size={14} />
-            Export CSV
-          </button>
-          <button
-            type="button"
-            className="buyer-chip-btn"
-            onClick={onRefresh}
-            disabled={refreshing}
-            title="Perbarui data (otomatis disinkronkan tiap 15 menit)"
-          >
-            <RefreshCw size={14} className={refreshing ? 'spin' : ''} />
-            {refreshing ? 'Memuat...' : 'Refresh'}
-          </button>
         </div>
       </div>
 
-      {/* Expanded 4x2 Structured Filter Grid */}
+      {/* Active Removable Filter Chips */}
+      {chips.length > 0 && (
+        <div className="buyer-active-chips">
+          <span className="buyer-active-chips-label">Filter aktif:</span>
+          {chips.map((chip) => (
+            <button
+              key={chip.key}
+              type="button"
+              className="buyer-active-chip"
+              onClick={chip.onClear}
+              title="Klik untuk hapus filter ini"
+            >
+              <span>{chip.label}</span>
+              <X size={11} />
+            </button>
+          ))}
+        </div>
+      )}
+
+      {/* Expandable Advanced Filter Panel (4x2 Grid) */}
       {expanded && (
         <div className="buyer-filter-grid">
-          {/* 1. No PO (KSS / Buyer) */}
           <div className="buyer-filter-field">
             <label className="buyer-filter-label" htmlFor="bf-po">
               No PO (KSS / Buyer)
@@ -207,7 +213,6 @@ export default function BuyerFilterPanel({
             </select>
           </div>
 
-          {/* 2. Nama Artikel */}
           <div className="buyer-filter-field">
             <label className="buyer-filter-label" htmlFor="bf-artikel">
               Nama Artikel
@@ -227,7 +232,6 @@ export default function BuyerFilterPanel({
             </select>
           </div>
 
-          {/* 3. Warna (cascading based on selected PO / Artikel) */}
           <div className="buyer-filter-field">
             <label className="buyer-filter-label" htmlFor="bf-warna">
               Warna
@@ -247,26 +251,6 @@ export default function BuyerFilterPanel({
             </select>
           </div>
 
-          {/* 4. Status PO */}
-          <div className="buyer-filter-field">
-            <label className="buyer-filter-label" htmlFor="bf-status">
-              Status PO
-            </label>
-            <select
-              id="bf-status"
-              className="buyer-select"
-              value={filters.status}
-              onChange={(e) => onChangeFilter('status', e.target.value)}
-            >
-              <option value="all">Semua Status</option>
-              <option value="selesai">Selesai</option>
-              <option value="on_track">On Track</option>
-              <option value="perlu_perhatian">Perlu Perhatian</option>
-              <option value="terlambat">{STATUS_LABELS.terlambat}</option>
-            </select>
-          </div>
-
-          {/* 5. Tahap WIP */}
           <div className="buyer-filter-field">
             <label className="buyer-filter-label" htmlFor="bf-stage">
               Tahap WIP Produksi
@@ -286,7 +270,6 @@ export default function BuyerFilterPanel({
             </select>
           </div>
 
-          {/* 6. Bulan Plan Delivery */}
           <div className="buyer-filter-field">
             <label className="buyer-filter-label" htmlFor="bf-month">
               Bulan Plan Delivery
@@ -309,7 +292,24 @@ export default function BuyerFilterPanel({
             </select>
           </div>
 
-          {/* 7. Rentang Plan Delivery (Dari – Sampai) */}
+          <div className="buyer-filter-field">
+            <label className="buyer-filter-label" htmlFor="bf-status">
+              Status PO
+            </label>
+            <select
+              id="bf-status"
+              className="buyer-select"
+              value={filters.status}
+              onChange={(e) => onChangeFilter('status', e.target.value)}
+            >
+              <option value="all">Semua Status</option>
+              <option value="selesai">Selesai</option>
+              <option value="on_track">On Track</option>
+              <option value="perlu_perhatian">Perlu Perhatian</option>
+              <option value="terlambat">{STATUS_LABELS.terlambat}</option>
+            </select>
+          </div>
+
           <div className="buyer-filter-field">
             <label className="buyer-filter-label">Rentang Plan Delivery</label>
             <div className="buyer-date-pair">
@@ -320,7 +320,6 @@ export default function BuyerFilterPanel({
                 value={filters.planFrom}
                 onChange={(e) => onChangeFilter('planFrom', e.target.value)}
               />
-              <span className="buyer-date-sep">–</span>
               <input
                 type="date"
                 aria-label="Plan Delivery Sampai"
@@ -331,7 +330,6 @@ export default function BuyerFilterPanel({
             </div>
           </div>
 
-          {/* 8. Rentang Tanggal PO (Dari – Sampai) */}
           <div className="buyer-filter-field">
             <label className="buyer-filter-label">Rentang Tanggal PO</label>
             <div className="buyer-date-pair">
@@ -342,7 +340,6 @@ export default function BuyerFilterPanel({
                 value={filters.poFrom}
                 onChange={(e) => onChangeFilter('poFrom', e.target.value)}
               />
-              <span className="buyer-date-sep">–</span>
               <input
                 type="date"
                 aria-label="Tanggal PO Sampai"
@@ -354,24 +351,6 @@ export default function BuyerFilterPanel({
           </div>
         </div>
       )}
-
-      {/* Active Removable Filter Chips */}
-      {chips.length > 0 && (
-        <div className="buyer-active-chips">
-          {chips.map((chip) => (
-            <button
-              key={chip.key}
-              type="button"
-              className="buyer-active-chip"
-              onClick={chip.onClear}
-              title="Klik untuk hapus filter ini"
-            >
-              <span>{chip.label}</span>
-              <X size={12} />
-            </button>
-          ))}
-        </div>
-      )}
-    </div>
+    </section>
   );
 }

@@ -3,9 +3,16 @@
 import { useState, useEffect, useMemo, useCallback } from 'react';
 import {
   RefreshCw,
+  Download,
   ChevronRight,
   ChevronDown,
-  AlertCircle
+  AlertCircle,
+  AlertTriangle,
+  Check,
+  FileText,
+  Package,
+  CheckCircle2,
+  Clock
 } from 'lucide-react';
 import '@/styles/buyer-dashboard.css';
 import {
@@ -21,13 +28,6 @@ import {
 import BuyerFilterPanel from './BuyerFilterPanel';
 import BuyerCharts from './BuyerCharts';
 import BuyerPoTable from './BuyerPoTable';
-
-const STATUS_PILLS = [
-  { key: 'selesai', label: 'PO selesai', accent: '#047857' },
-  { key: 'on_track', label: 'PO on track', accent: '#2563eb' },
-  { key: 'perlu_perhatian', label: 'PO perlu perhatian', accent: '#d97706' },
-  { key: 'terlambat', label: 'PO terlambat', accent: '#dc2626' }
-];
 
 const INITIAL_FILTERS = {
   search: '',
@@ -104,6 +104,7 @@ export default function BuyerDashboardView({ token }) {
   const [error, setError] = useState('');
 
   const [filters, setFilters] = useState(INITIAL_FILTERS);
+  const [attentionOpen, setAttentionOpen] = useState(false);
   const [showAllAttention, setShowAllAttention] = useState(false);
   const [guideOpen, setGuideOpen] = useState(false);
 
@@ -147,11 +148,9 @@ export default function BuyerDashboardView({ token }) {
   const handleChangeFilter = useCallback((key, value) => {
     setFilters((prev) => {
       const next = { ...prev, [key]: value };
-      // Keep cascading dropdowns consistent: reset warna if artikel/PO changed and warna is no longer valid
       if (key === 'artikel' || key === 'poNumber') {
         next.warna = 'all';
       }
-      // If user picks a specific Plan Delivery month, clear conflicting week click
       if (key === 'deliveryMonth' && value !== 'all') {
         next.week = 'all';
       }
@@ -165,7 +164,6 @@ export default function BuyerDashboardView({ token }) {
 
   const allItems = useMemo(() => data?.items || [], [data]);
 
-  // Dynamic dropdown option lists derived from live buyer data
   const filterOptions = useMemo(() => {
     const poMap = new Map();
     const artikelSet = new Set();
@@ -190,7 +188,6 @@ export default function BuyerDashboardView({ token }) {
       }
     }
 
-    // Warna options cascade cleanly from selected PO & Artikel
     const warnaSet = new Set();
     for (const item of allItems) {
       if (filters.poNumber !== 'all' && item.no_po_kss !== filters.poNumber) continue;
@@ -209,13 +206,11 @@ export default function BuyerDashboardView({ token }) {
     };
   }, [allItems, filters.poNumber, filters.artikel]);
 
-  // Final filtered items (drives KPIs, narrative, Perlu Perhatian, Daftar PO, CSV export)
   const filteredItems = useMemo(
     () => allItems.filter((item) => matchesCoreFilters(item, filters)),
     [allItems, filters]
   );
 
-  // Cross-filter slices so status pills, stage bars, and weekly columns remain easy to switch
   const itemsForStatusPills = useMemo(
     () => allItems.filter((item) => matchesCoreFilters(item, filters, ['status'])),
     [allItems, filters]
@@ -262,10 +257,10 @@ export default function BuyerDashboardView({ token }) {
             style={{
               margin: '0 auto 14px',
               borderColor: '#e2e8f0',
-              borderTopColor: '#2563eb'
+              borderTopColor: '#4f46e5'
             }}
           />
-          <p style={{ fontSize: '0.9rem', color: '#64748b' }}>
+          <p style={{ fontSize: '0.85rem', color: '#64748b' }}>
             Memuat data Monitoring WIP Produksi...
           </p>
         </div>
@@ -279,26 +274,27 @@ export default function BuyerDashboardView({ token }) {
         <div className="buyer-portal-container" style={{ maxWidth: '520px', paddingTop: '88px', textAlign: 'center' }}>
           <div
             style={{
-              width: '48px',
-              height: '48px',
+              width: '44px',
+              height: '44px',
               borderRadius: '12px',
               background: '#fef2f2',
               color: '#dc2626',
               display: 'inline-flex',
               alignItems: 'center',
               justifyContent: 'center',
-              marginBottom: '14px'
+              margin: '0 auto 12px'
             }}
           >
-            <AlertCircle size={24} />
+            <AlertCircle size={22} />
           </div>
-          <h1 style={{ fontSize: '1.25rem', marginBottom: '8px' }}>Dashboard Tidak Tersedia</h1>
-          <p style={{ fontSize: '0.88rem', color: '#64748b', lineHeight: 1.55, marginBottom: '18px' }}>
+          <h1 style={{ fontSize: '1.15rem', marginBottom: '6px' }}>Dashboard Tidak Tersedia</h1>
+          <p style={{ fontSize: '0.82rem', color: '#64748b', lineHeight: 1.5, marginBottom: '16px' }}>
             {error || 'Link dashboard tidak ditemukan atau sudah dinonaktifkan.'}
           </p>
           <button
             type="button"
-            className="buyer-chip-btn"
+            className="buyer-btn buyer-btn-secondary"
+            style={{ margin: '0 auto' }}
             onClick={() => loadDashboard(false)}
           >
             <RefreshCw size={14} />
@@ -311,179 +307,344 @@ export default function BuyerDashboardView({ token }) {
 
   const { summary, attention_items: attentionItems } = agg;
   const pillCounts = statusPillsAgg.summary.status_counts;
+  const avgQtyPerItem =
+    summary.total_items > 0 ? Math.round(summary.total_qty_po / summary.total_items) : 0;
+  const progressBarWidth = Math.min(100, Math.max(0, Number(summary.pct_finish || 0)));
+
+  // Dominant active (non-done) stage for Card 4 footer
+  const topActiveStage = [...(agg.stages || [])]
+    .filter((s) => s.key !== 'selesai' && Number(s.qty_po || 0) > 0)
+    .sort((a, b) => Number(b.qty_po || 0) - Number(a.qty_po || 0))[0];
+
+  const lateCount = summary.status_counts.terlambat || 0;
+  const warnCount = summary.status_counts.perlu_perhatian || 0;
   const visibleAttention = showAllAttention ? attentionItems : attentionItems.slice(0, 8);
+
+  const toggleStatusFilter = (key) => {
+    handleChangeFilter('status', filters.status === key ? 'all' : key);
+  };
 
   return (
     <div className="buyer-portal-backdrop">
       <div className="buyer-portal-container">
-        {/* Header & Narrative Summary */}
+        {/* 1. TOP HEADER */}
         <header className="buyer-header">
-          <h1 className="buyer-title">
-            Monitoring WIP Produksi — {data.buyer_name}
-          </h1>
-          <p className="buyer-subtitle">
-            Progres PO {data.buyer_name}, dari proses produksi hingga siap kirim.
-          </p>
-          <p className="buyer-narrative">
-            Secara keseluruhan <strong>{formatPctId(summary.pct_finish)}%</strong> dari{' '}
-            <strong>{formatIntId(summary.total_qty_po)} pcs</strong> sudah selesai;{' '}
-            <strong>{formatIntId(summary.status_counts.perlu_perhatian)} item PO</strong> perlu
-            perhatian dan{' '}
-            <strong>{formatIntId(summary.status_counts.terlambat)} item PO</strong> melewati jadwal
-            kirim.
-          </p>
+          <div className="buyer-header-left">
+            <div className="buyer-title-row">
+              <h1 className="buyer-title">
+                Monitoring WIP Produksi — {data.buyer_name}
+              </h1>
+              <span className="buyer-live-pill">
+                <span className="buyer-live-dot" />
+                Data as of {formatSyncedAtWib(data.synced_at)}
+                {cacheMeta?.refreshing ? ' · Memperbarui...' : ''}
+              </span>
+            </div>
+            <p className="buyer-subtitle">
+              <strong>{data.buyer_name}</strong> • Progres PO dari proses produksi hingga siap kirim ·
+              Secara keseluruhan <strong>{formatPctId(summary.pct_finish)}%</strong> dari{' '}
+              <strong>{formatIntId(summary.total_qty_po)} pcs</strong> sudah selesai
+            </p>
+          </div>
+
+          <div className="buyer-header-actions">
+            <button
+              type="button"
+              className="buyer-btn buyer-btn-secondary"
+              onClick={() => exportBuyerItemsToCsv(data.buyer_name, filteredItems)}
+              disabled={filteredItems.length === 0}
+              title="Unduh tabel PO sesuai filter ke file CSV (Excel)"
+            >
+              <Download size={14} />
+              Export CSV
+            </button>
+            <button
+              type="button"
+              className="buyer-btn buyer-btn-primary"
+              onClick={() => loadDashboard(true)}
+              disabled={refreshing}
+              title="Perbarui data langsung dari sistem produksi"
+            >
+              <RefreshCw size={14} className={refreshing ? 'spin' : ''} />
+              {refreshing ? 'Memuat...' : 'Refresh'}
+            </button>
+          </div>
         </header>
 
-        {/* Full Interactive Filter Panel */}
+        {/* 2. COMPACT / COLLAPSIBLE FILTER BAR */}
         <BuyerFilterPanel
           filters={filters}
           onChangeFilter={handleChangeFilter}
           onResetAll={handleResetFilters}
           options={filterOptions}
           activeFilterCount={activeFilterCount}
-          refreshing={refreshing}
-          onRefresh={() => loadDashboard(true)}
-          onExportCsv={() => exportBuyerItemsToCsv(data.buyer_name, filteredItems)}
-          canExport={filteredItems.length > 0}
         />
 
-        {/* 4 KPI Summary Cards */}
+        {/* 3. KPI SUMMARY CARDS (4 Columns) */}
         <section className="buyer-kpi-grid">
+          {/* Card 1: Total Item PO + Clickable Status Breakdown */}
           <div className="buyer-kpi-card">
-            <div className="buyer-kpi-label">Total Item PO</div>
-            <div className="buyer-kpi-value">{formatIntId(summary.total_items)}</div>
-            <div className="buyer-kpi-sub">
-              dari {formatIntId(summary.total_po_docs)} dokumen PO · sesuai filter
+            <div className="buyer-kpi-top">
+              <div>
+                <p className="buyer-kpi-label">Total Item PO</p>
+                <p className="buyer-kpi-value">{formatIntId(summary.total_items)}</p>
+                <p className="buyer-kpi-sub">
+                  dari <strong>{formatIntId(summary.total_po_docs)}</strong> dokumen PO sesuai filter
+                </p>
+              </div>
+              <div className="buyer-kpi-icon indigo">
+                <FileText size={18} />
+              </div>
             </div>
-          </div>
-
-          <div className="buyer-kpi-card">
-            <div className="buyer-kpi-label">Qty PO (pcs)</div>
-            <div className="buyer-kpi-value">{formatIntId(summary.total_qty_po)}</div>
-            <div className="buyer-kpi-sub">total pesanan</div>
-          </div>
-
-          <div className="buyer-kpi-card">
-            <div className="buyer-kpi-label">Qty selesai (pcs)</div>
-            <div className="buyer-kpi-value">{formatIntId(summary.total_qty_selesai)}</div>
-            <div className="buyer-kpi-sub">
-              {formatPctId(summary.pct_finish)}% dari total qty PO · SFP {formatIntId(summary.total_qty_sfp)} · Terkirim {formatIntId(summary.total_qty_delivered)}
-            </div>
-          </div>
-
-          <div className="buyer-kpi-card">
-            <div className="buyer-kpi-label">Sisa qty PO (pcs)</div>
-            <div className="buyer-kpi-value">{formatIntId(summary.total_qty_sisa)}</div>
-            <div className="buyer-kpi-sub">belum selesai diproduksi</div>
-          </div>
-        </section>
-
-        {/* 4 Status Pills Bar (clickable filters) */}
-        <section className="buyer-status-grid">
-          {STATUS_PILLS.map((pill) => {
-            const isSelected = filters.status === pill.key;
-            return (
+            <div className="buyer-kpi-footer">
               <button
-                key={pill.key}
                 type="button"
-                className={`buyer-status-pill ${isSelected ? 'active' : ''}`}
-                style={{ '--pill-accent': pill.accent }}
-                onClick={() =>
-                  handleChangeFilter('status', filters.status === pill.key ? 'all' : pill.key)
-                }
-                title={`Filter ${pill.label}`}
+                className={`buyer-status-inline-btn ${pillCounts.selesai > 0 ? 'selesai' : 'zero'} ${filters.status === 'selesai' ? 'active' : ''}`}
+                onClick={() => toggleStatusFilter('selesai')}
+                title="Filter PO Selesai"
               >
-                <span className="buyer-status-pill-count">
-                  {formatIntId(pillCounts[pill.key] || 0)}
-                </span>
-                <span className="buyer-status-pill-label">{pill.label}</span>
+                {formatIntId(pillCounts.selesai)} selesai
               </button>
-            );
-          })}
-        </section>
-
-        {/* Perlu Perhatian Section */}
-        <section className="buyer-section">
-          <h2 className="buyer-section-title">Perlu perhatian</h2>
-          <p className="buyer-section-sub">
-            PO yang sudah lewat atau mendekati tanggal kirim (≤ 7 hari dengan progres &lt; 80%).
-          </p>
-
-          {attentionItems.length === 0 ? (
-            <div className="buyer-attention-empty">
-              Tidak ada PO yang perlu perhatian khusus saat ini.
+              <span className="buyer-status-sep">•</span>
+              <button
+                type="button"
+                className={`buyer-status-inline-btn ${pillCounts.on_track > 0 ? 'on_track' : 'zero'} ${filters.status === 'on_track' ? 'active' : ''}`}
+                onClick={() => toggleStatusFilter('on_track')}
+                title="Filter PO On Track"
+              >
+                {formatIntId(pillCounts.on_track)} on track
+              </button>
+              <span className="buyer-status-sep">•</span>
+              <button
+                type="button"
+                className={`buyer-status-inline-btn ${pillCounts.perlu_perhatian > 0 ? 'perlu_perhatian' : 'zero'} ${filters.status === 'perlu_perhatian' ? 'active' : ''}`}
+                onClick={() => toggleStatusFilter('perlu_perhatian')}
+                title="Filter PO Perlu Perhatian"
+              >
+                {formatIntId(pillCounts.perlu_perhatian)} perhatian
+              </button>
+              <span className="buyer-status-sep">•</span>
+              <button
+                type="button"
+                className={`buyer-status-inline-btn ${pillCounts.terlambat > 0 ? 'terlambat' : 'zero'} ${filters.status === 'terlambat' ? 'active' : ''}`}
+                onClick={() => toggleStatusFilter('terlambat')}
+                title="Filter PO Terlambat"
+              >
+                {formatIntId(pillCounts.terlambat)} terlambat
+              </button>
             </div>
-          ) : (
-            <div className="buyer-attention-list">
-              {visibleAttention.map((item) => {
-                const isLate = item.health_status === 'terlambat';
-                const dayLabel =
-                  item.days_remaining === null
-                    ? ''
-                    : isLate
-                    ? `Lewat ${Math.abs(item.days_remaining)} hari`
-                    : item.days_remaining === 0
-                    ? 'Jatuh tempo hari ini'
-                    : `Sisa ${item.days_remaining} hari`;
+          </div>
 
-                return (
-                  <div key={item.id} className="buyer-attention-row">
-                    <div className="buyer-attention-main">
-                      <div className="buyer-attention-top">
-                        <span className={`buyer-badge buyer-badge-${item.health_status}`}>
-                          {STATUS_LABELS[item.health_status]}
-                          {dayLabel ? ` · ${dayLabel}` : ''}
-                        </span>
-                        <strong style={{ fontSize: '0.84rem', color: '#0f172a' }}>
-                          {item.no_po_kss}
-                        </strong>
-                        {item.no_po_buyer && item.no_po_buyer !== '-' && (
-                          <span style={{ fontSize: '0.78rem', color: '#64748b' }}>
-                            ({item.no_po_buyer})
-                          </span>
-                        )}
-                      </div>
-                      <div className="buyer-attention-meta">
-                        {item.nama_artikel} · {item.warna} · Plan Delivery:{' '}
-                        <strong style={{ color: isLate ? '#b91c1c' : '#b45309' }}>
-                          {formatDateId(item.plan_delivery)}
-                        </strong>
-                      </div>
-                    </div>
+          {/* Card 2: Qty PO (pcs) */}
+          <div className="buyer-kpi-card">
+            <div className="buyer-kpi-top">
+              <div>
+                <p className="buyer-kpi-label">Qty PO (pcs)</p>
+                <p className="buyer-kpi-value">{formatIntId(summary.total_qty_po)}</p>
+                <p className="buyer-kpi-sub">total pesanan sesuai filter</p>
+              </div>
+              <div className="buyer-kpi-icon blue">
+                <Package size={18} />
+              </div>
+            </div>
+            <div className="buyer-kpi-footer">
+              Rata-rata <strong className="buyer-num">{formatIntId(avgQtyPerItem)}</strong> pcs per item
+            </div>
+          </div>
 
-                    <div className="buyer-attention-right buyer-num">
-                      <span className="buyer-badge buyer-badge-stage">{item.stage_label}</span>
-                      <div style={{ textAlign: 'right' }}>
-                        <div style={{ fontWeight: 700, color: '#0f172a' }}>
-                          {formatPctId(item.pct_finish)}%
-                        </div>
-                        <div style={{ fontSize: '0.74rem', color: '#64748b' }}>
-                          Sisa {formatIntId(item.qty_sisa)} pcs
-                        </div>
-                      </div>
-                    </div>
-                  </div>
-                );
-              })}
+          {/* Card 3: Qty Selesai (pcs) */}
+          <div className="buyer-kpi-card">
+            <div className="buyer-kpi-top">
+              <div>
+                <p className="buyer-kpi-label">Qty Selesai (pcs)</p>
+                <p className="buyer-kpi-value">{formatIntId(summary.total_qty_selesai)}</p>
+                <p className="buyer-kpi-sub">
+                  {formatPctId(summary.pct_finish)}% dari total qty PO
+                </p>
+              </div>
+              <div className="buyer-kpi-icon emerald">
+                <CheckCircle2 size={18} />
+              </div>
+            </div>
+            <div className="buyer-kpi-progress-wrap">
+              <div className="buyer-kpi-progress-track">
+                <div
+                  className="buyer-kpi-progress-fill"
+                  style={{ width: `${progressBarWidth}%` }}
+                />
+              </div>
+              <div className="buyer-kpi-progress-meta buyer-num">
+                <span>
+                  SFP: <strong>{formatIntId(summary.total_qty_sfp)}</strong>
+                </span>
+                <span>
+                  Terkirim: <strong>{formatIntId(summary.total_qty_delivered)}</strong>
+                </span>
+              </div>
+            </div>
+          </div>
 
-              {attentionItems.length > 8 && (
-                <div style={{ padding: '10px 16px', textAlign: 'center', background: '#f8fafc' }}>
-                  <button
-                    type="button"
-                    className="buyer-chip-btn"
-                    onClick={() => setShowAllAttention((v) => !v)}
-                  >
-                    {showAllAttention
-                      ? 'Ringkas daftar perhatian'
-                      : `Lihat semua ${formatIntId(attentionItems.length)} item perlu perhatian`}
-                  </button>
-                </div>
+          {/* Card 4: Sisa Qty PO (pcs) */}
+          <div className="buyer-kpi-card">
+            <div className="buyer-kpi-top">
+              <div>
+                <p className="buyer-kpi-label">Sisa Qty PO (pcs)</p>
+                <p className="buyer-kpi-value">{formatIntId(summary.total_qty_sisa)}</p>
+                <p className="buyer-kpi-sub">belum selesai diproduksi</p>
+              </div>
+              <div className="buyer-kpi-icon amber">
+                <Clock size={18} />
+              </div>
+            </div>
+            <div className="buyer-kpi-footer">
+              {topActiveStage ? (
+                <>
+                  Tahap aktif:{' '}
+                  <strong style={{ color: '#4f46e5' }}>{topActiveStage.label}</strong>
+                </>
+              ) : (
+                <>
+                  Status tahap: <strong style={{ color: '#059669' }}>Semua selesai</strong>
+                </>
               )}
             </div>
-          )}
+          </div>
         </section>
 
-        {/* Side-by-side Interactive Charts */}
+        {/* 4. SLIM STATUS / ATTENTION BANNER */}
+        {attentionItems.length === 0 ? (
+          <div className="buyer-banner safe">
+            <div className="buyer-banner-head">
+              <div className="buyer-banner-left">
+                <div className="buyer-banner-icon">
+                  <Check size={14} strokeWidth={2.5} />
+                </div>
+                <span>
+                  <strong>Status aman:</strong> Tidak ada PO yang perlu perhatian khusus saat ini{' '}
+                  <span style={{ opacity: 0.78 }}>(≤7 hari dengan progres &lt;80%)</span>.
+                </span>
+              </div>
+            </div>
+          </div>
+        ) : (
+          <div className={`buyer-banner ${lateCount > 0 ? 'danger' : 'warn'}`}>
+            <div
+              className="buyer-banner-head clickable"
+              onClick={() => setAttentionOpen((v) => !v)}
+              role="button"
+              tabIndex={0}
+              onKeyDown={(e) => {
+                if (e.key === 'Enter' || e.key === ' ') {
+                  e.preventDefault();
+                  setAttentionOpen((v) => !v);
+                }
+              }}
+            >
+              <div className="buyer-banner-left">
+                <div className="buyer-banner-icon">
+                  <AlertTriangle size={14} strokeWidth={2.2} />
+                </div>
+                <span>
+                  <strong>Perlu perhatian:</strong>{' '}
+                  {lateCount > 0 && (
+                    <>
+                      <strong>{formatIntId(lateCount)} item</strong> melewati jadwal kirim
+                    </>
+                  )}
+                  {lateCount > 0 && warnCount > 0 && ' · '}
+                  {warnCount > 0 && (
+                    <>
+                      <strong>{formatIntId(warnCount)} item</strong> mendekati deadline (≤7 hari &lt;80%)
+                    </>
+                  )}
+                </span>
+              </div>
+              <button
+                type="button"
+                className="buyer-banner-toggle"
+                onClick={(e) => {
+                  e.stopPropagation();
+                  setAttentionOpen((v) => !v);
+                }}
+              >
+                {attentionOpen ? <ChevronDown size={13} /> : <ChevronRight size={13} />}
+                {attentionOpen ? 'Sembunyikan' : `Lihat detail (${formatIntId(attentionItems.length)})`}
+              </button>
+            </div>
+
+            {attentionOpen && (
+              <div className="buyer-attention-list">
+                {visibleAttention.map((item) => {
+                  const isLate = item.health_status === 'terlambat';
+                  const dayLabel =
+                    item.days_remaining === null
+                      ? ''
+                      : isLate
+                      ? `Lewat ${Math.abs(item.days_remaining)} hari`
+                      : item.days_remaining === 0
+                      ? 'Jatuh tempo hari ini'
+                      : `Sisa ${item.days_remaining} hari`;
+
+                  return (
+                    <div key={item.id} className="buyer-attention-row">
+                      <div className="buyer-attention-main">
+                        <div className="buyer-attention-top">
+                          <span className={`buyer-badge buyer-badge-${item.health_status}`}>
+                            <span className="buyer-badge-dot" />
+                            {STATUS_LABELS[item.health_status]}
+                            {dayLabel ? ` · ${dayLabel}` : ''}
+                          </span>
+                          <strong className="buyer-mono" style={{ fontSize: '0.76rem', color: '#0f172a' }}>
+                            {item.no_po_kss}
+                          </strong>
+                          {item.no_po_buyer && item.no_po_buyer !== '-' && (
+                            <span className="buyer-mono" style={{ fontSize: '0.72rem', color: '#64748b' }}>
+                              ({item.no_po_buyer})
+                            </span>
+                          )}
+                        </div>
+                        <div className="buyer-attention-meta">
+                          {item.nama_artikel} · {item.warna} · Plan Delivery:{' '}
+                          <strong style={{ color: isLate ? '#b91c1c' : '#b45309' }}>
+                            {formatDateId(item.plan_delivery)}
+                          </strong>
+                        </div>
+                      </div>
+
+                      <div className="buyer-attention-right buyer-num">
+                        <span className="buyer-badge buyer-badge-stage">{item.stage_label}</span>
+                        <div style={{ textAlign: 'right' }}>
+                          <div style={{ fontWeight: 700, color: '#0f172a' }}>
+                            {formatPctId(item.pct_finish)}%
+                          </div>
+                          <div style={{ fontSize: '0.7rem', color: '#64748b' }}>
+                            Sisa {formatIntId(item.qty_sisa)} pcs
+                          </div>
+                        </div>
+                      </div>
+                    </div>
+                  );
+                })}
+
+                {attentionItems.length > 8 && (
+                  <div style={{ padding: '8px 14px', textAlign: 'center', background: '#f8fafc' }}>
+                    <button
+                      type="button"
+                      className="buyer-chip-btn"
+                      onClick={() => setShowAllAttention((v) => !v)}
+                    >
+                      {showAllAttention
+                        ? 'Ringkas daftar perhatian'
+                        : `Lihat semua ${formatIntId(attentionItems.length)} item`}
+                    </button>
+                  </div>
+                )}
+              </div>
+            )}
+          </div>
+        )}
+
+        {/* 5. SIDE-BY-SIDE VISUALIZATIONS */}
         <BuyerCharts
           stages={stagesAgg.stages}
           weekly={weeklyAgg.weekly}
@@ -499,17 +660,17 @@ export default function BuyerDashboardView({ token }) {
           }
         />
 
-        {/* Daftar PO Table */}
-        <BuyerPoTable items={filteredItems} />
+        {/* 6. CLEAN, SCANNABLE DATA TABLE */}
+        <BuyerPoTable items={filteredItems} syncedAt={data.synced_at} />
 
         {/* Collapsible Cara membaca dashboard */}
-        <section style={{ marginTop: '14px' }}>
+        <section className="buyer-guide-wrap">
           <button
             type="button"
             className="buyer-guide-btn"
             onClick={() => setGuideOpen((v) => !v)}
           >
-            {guideOpen ? <ChevronDown size={15} /> : <ChevronRight size={15} />}
+            {guideOpen ? <ChevronDown size={14} /> : <ChevronRight size={14} />}
             Cara membaca dashboard
           </button>
 
@@ -528,8 +689,7 @@ export default function BuyerDashboardView({ token }) {
                 </li>
                 <li>
                   <strong>Siap Kirim (SFP):</strong> qty barang jadi yang sudah lulus QC dan masuk
-                  gudang KSS siap dikirim. Jika <em>Siap Kirim (SFP)</em> lebih besar dari{' '}
-                  <em>Terkirim</em>, artinya barang sudah jadi di gudang dan menunggu pengiriman.
+                  gudang KSS siap dikirim.
                 </li>
                 <li>
                   <strong>Terkirim:</strong> qty barang yang sudah dikirim ke buyer sesuai Surat
@@ -537,10 +697,7 @@ export default function BuyerDashboardView({ token }) {
                 </li>
                 <li>
                   <strong>Qty Selesai, Sisa &amp; % Finish:</strong> <em>Qty selesai</em> mengambil
-                  nilai terbesar antara <em>Siap Kirim (SFP)</em> dan <em>Terkirim</em>. Apabila
-                  hasil produksi melebihi pesanan (<em>over-production</em>), angka aktual tetap
-                  ditampilkan sehingga <em>% Finish</em> dapat melebihi 100% dan <em>Sisa</em>{' '}
-                  menjadi 0.
+                  nilai terbesar antara <em>Siap Kirim (SFP)</em> dan <em>Terkirim</em>.
                 </li>
               </ul>
 
@@ -567,60 +724,23 @@ export default function BuyerDashboardView({ token }) {
                 </li>
               </ul>
 
-              <div className="buyer-guide-heading">
-                3. Tahap WIP Produksi (dan Bedanya dengan Status)
-              </div>
+              <div className="buyer-guide-heading">3. Tahap WIP Produksi &amp; Interaksi</div>
               <ul>
                 <li>
-                  <strong>Alur Tahap WIP:</strong> <em>Persiapan Bahan</em> (penjadwalan/persiapan
-                  kain) → <em>Dyeing / Printing</em> (proses celup warna atau pengadaan kain
-                  berwarna) → <em>Digital Printing</em> (khusus artikel motif print) →{' '}
-                  <em>Cutting, Sewing &amp; Finishing</em> (potong, jahit, QC, packing) →{' '}
-                  <em>Close / Selesai</em> (seluruh SPK produksi untuk warna tersebut telah ditutup
-                  atau progres ≥ 100%).
+                  <strong>Alur Tahap WIP:</strong> <em>Persiapan Bahan</em> →{' '}
+                  <em>Dyeing / Printing</em> → <em>Digital Printing</em> →{' '}
+                  <em>Cutting, Sewing &amp; Finishing</em> → <em>Close / Selesai</em>.
                 </li>
                 <li>
-                  <strong>Keterkaitan Tahap WIP &amp; Status:</strong> apabila seluruh SPK produksi
-                  untuk warna tersebut telah <em>Done</em> (tidak ada lagi SPK aktif), maka baik{' '}
-                  <em>Tahap WIP</em> (<em>Close / Selesai</em>) maupun <em>Status</em> (
-                  <em>Selesai</em>) otomatis ditandai selesai meskipun <em>% Finish</em> sedikit di
-                  bawah 100% akibat susut produksi.
-                </li>
-              </ul>
-
-              <div className="buyer-guide-heading">4. Kolom Tabel, Grafik &amp; Pembaruan Data</div>
-              <ul>
-                <li>
-                  <strong>Identitas PO &amp; Warna:</strong> <em>No PO KSS</em> adalah nomor order
-                  internal KSS, <em>No PO Buyer</em> adalah nomor PO Anda, dan angka dalam kurung
-                  pada kolom <em>Warna</em> — misalnya <code>GLASS GREEN (387)</code> — adalah kode
-                  warna buyer. Tanda <code>—</code> pada <em>Plan Delivery</em> berarti jadwal kirim
-                  belum ditentukan.
-                </li>
-                <li>
-                  <strong>Grafik Interaktif:</strong> pada grafik <em>Jadwal kirim per minggu</em>{' '}
-                  (dikelompokkan per hari Senin), warna <strong>biru</strong> menunjukkan porsi qty
-                  yang sudah selesai dan <strong>abu-abu</strong> menunjukkan sisa qty PO. Klik
-                  kartu status, batang tahap WIP, atau batang minggu untuk menyaring tabel PO secara
-                  langsung.
-                </li>
-                <li>
-                  <strong>Filter, Export &amp; Sinkronisasi:</strong> gunakan tombol{' '}
-                  <em>Belum selesai saja</em> untuk menyembunyikan item yang sudah 100%,{' '}
-                  <em>Export CSV</em> untuk mengunduh data sesuai filter ke Excel, dan{' '}
-                  <em>Refresh</em> untuk menarik pembaruan langsung (data juga disinkronkan otomatis
-                  setiap 15 menit).
+                  <strong>Filter &amp; Tampilan Tabel:</strong> klik status pada kartu KPI, tahap
+                  WIP, atau batang minggu untuk memfilter langsung. Gunakan toggle{' '}
+                  <em>Grup per PO</em> / <em>Semua Baris</em> pada header tabel untuk mengelompokkan
+                  warna per dokumen PO.
                 </li>
               </ul>
             </div>
           )}
         </section>
-
-        {/* Footer Timestamp */}
-        <footer className="buyer-footer">
-          Data as of {formatSyncedAtWib(data.synced_at)}.
-          {cacheMeta?.refreshing && ' · Memperbarui data terbaru di latar belakang...'}
-        </footer>
       </div>
     </div>
   );
