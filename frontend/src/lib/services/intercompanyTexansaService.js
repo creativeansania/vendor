@@ -302,6 +302,23 @@ export const intercompanyTexansaService = {
       }
     }
 
+    // Model B check: if receiving into TEXANSA (co 11), check if any shipped product still has Cost (standard_price) = 0 in TEXANSA
+    const zeroCostProducts = [];
+    if (route.targetCompanyId === COMPANY_TEXANSA) {
+      const uniqueProdIds = Array.from(new Set(Array.from(grouped.values()).map(g => g.productId)));
+      const texProds = await exec(
+        'product.product',
+        'search_read',
+        [[['id', 'in', uniqueProdIds]]],
+        { fields: ['id', 'display_name', 'standard_price'], context: { allowed_company_ids: [COMPANY_TEXANSA] } }
+      );
+      for (const p of texProds) {
+        if (!p.standard_price || Number(p.standard_price) <= 0) {
+          zeroCostProducts.push(p.display_name);
+        }
+      }
+    }
+
     // Full-Auto: immediately validate target Receipt so stock enters destination warehouse right away
     let autoValidated = false;
     let validateError = null;
@@ -326,14 +343,18 @@ export const intercompanyTexansaService = {
       ? 'otomatis tervalidasi (Done)'
       : `status ${created.state}${validateError ? ` — auto-validate gagal: ${validateError}` : ''}`;
 
+    const zeroCostWarningHtml = zeroCostProducts.length > 0
+      ? `<br/><b>⚠️ Perhatian HPP TEXANSA (Rp 0):</b> Produk berikut belum diisi <i>Cost/HPP</i> di company <b>TEXANSA</b> (mohon diisi oleh Accounting agar HPP P&amp;L akurat saat terjual):<ul>${zeroCostProducts.map(n => `<li>${n}</li>`).join('')}</ul>`
+      : '';
+
     await postChatterNote(
       srcPicking.id,
-      `<p><b>[Auto Inter-Company]</b> Dokumen penerimaan otomatis dibuat di <b>${route.targetCompanyName}</b> (${targetType.name}): <b>${created.name}</b> — <b>${statusDesc}</b> (${srcMoveLines.length} baris).</p>`,
+      `<p><b>[Auto Inter-Company]</b> Dokumen penerimaan otomatis dibuat di <b>${route.targetCompanyName}</b> (${targetType.name}): <b>${created.name}</b> — <b>${statusDesc}</b> (${srcMoveLines.length} baris).</p>${zeroCostWarningHtml}`,
       route.sourceCompanyId
     );
     await postChatterNote(
       targetPickingId,
-      `<p><b>[Auto Inter-Company]</b> Dibuat &amp; diproses otomatis dari pengiriman <b>${srcPicking.name}</b> (${route.sourceCompanyName}) — <b>${statusDesc}</b>.</p>`,
+      `<p><b>[Auto Inter-Company]</b> Dibuat &amp; diproses otomatis dari pengiriman <b>${srcPicking.name}</b> (${route.sourceCompanyName}) — <b>${statusDesc}</b>.</p>${zeroCostWarningHtml}`,
       route.targetCompanyId
     );
 
@@ -346,6 +367,7 @@ export const intercompanyTexansaService = {
       targetState: created.state,
       autoValidated,
       validateError,
+      zeroCostProducts,
       linesCreated: srcMoveLines.length,
     };
   },
