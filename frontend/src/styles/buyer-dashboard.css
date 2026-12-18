@@ -5,10 +5,21 @@
    Isolated from Vendor PWA dark mode so buyers always see a crisp, compact UI
    ========================================================================== */
 
+/* Unlock .app-shell width/clip ONLY on the public buyer dashboard page */
+body:has(.buyer-portal-backdrop) {
+  background-color: #f8fafc !important;
+  background-image: none !important;
+}
+
+.app-shell:has(.buyer-portal-backdrop) {
+  max-width: none !important;
+  width: 100% !important;
+  overflow-x: clip;
+}
+
 .buyer-portal-backdrop {
   position: relative;
-  width: 100vw;
-  margin-left: calc(50% - 50vw);
+  width: 100%;
   min-height: 100vh;
   background-color: #f8fafc;
   color: #0f172a;
@@ -26,6 +37,7 @@
 }
 
 .buyer-portal-container {
+  width: 100%;
   max-width: 1360px;
   margin: 0 auto;
   padding: 20px 16px 40px;
@@ -494,6 +506,7 @@
   display: flex;
   flex-direction: column;
   justify-content: space-between;
+  min-width: 0;
 }
 
 .buyer-kpi-top {
@@ -793,6 +806,8 @@
   padding: 16px 18px;
   display: flex;
   flex-direction: column;
+  min-width: 0;
+  overflow: hidden;
 }
 
 .buyer-card-head {
