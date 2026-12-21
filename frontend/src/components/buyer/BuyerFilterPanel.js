@@ -4,7 +4,9 @@ import { useState } from 'react';
 import {
   Search,
   SlidersHorizontal,
-  X
+  X,
+  ChevronDown,
+  ChevronUp
 } from 'lucide-react';
 import {
   WIP_STAGES_CLIENT,
@@ -157,18 +159,18 @@ export default function BuyerFilterPanel({
             {activeFilterCount > 0 && (
               <span className="buyer-filter-count-badge">{activeFilterCount}</span>
             )}
+            {expanded ? <ChevronUp size={13} /> : <ChevronDown size={13} />}
           </button>
 
-          {activeFilterCount > 0 && (
-            <button
-              type="button"
-              className="buyer-chip-btn ghost"
-              onClick={onResetAll}
-              title="Hapus semua filter aktif"
-            >
-              Reset
-            </button>
-          )}
+          <button
+            type="button"
+            className="buyer-chip-btn ghost"
+            onClick={onResetAll}
+            disabled={activeFilterCount === 0}
+            title="Hapus semua filter aktif"
+          >
+            Reset
+          </button>
         </div>
       </div>
 

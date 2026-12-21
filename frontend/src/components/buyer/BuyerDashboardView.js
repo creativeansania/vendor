@@ -1,6 +1,6 @@
 'use client';
 
-import { useState, useEffect, useMemo, useCallback } from 'react';
+import { useState, useEffect, useMemo, useCallback, useRef } from 'react';
 import {
   RefreshCw,
   Download,
@@ -28,6 +28,13 @@ import {
 import BuyerFilterPanel from './BuyerFilterPanel';
 import BuyerCharts from './BuyerCharts';
 import BuyerPoTable from './BuyerPoTable';
+
+const STATUS_PILLS = [
+  { key: 'selesai', label: 'PO Selesai', accent: '#10b981' },
+  { key: 'on_track', label: 'PO On Track', accent: '#4f46e5' },
+  { key: 'perlu_perhatian', label: 'Perlu Perhatian', accent: '#f59e0b' },
+  { key: 'terlambat', label: 'PO Terlambat', accent: '#ef4444' }
+];
 
 const INITIAL_FILTERS = {
   search: '',
@@ -107,6 +114,22 @@ export default function BuyerDashboardView({ token }) {
   const [attentionOpen, setAttentionOpen] = useState(false);
   const [showAllAttention, setShowAllAttention] = useState(false);
   const [guideOpen, setGuideOpen] = useState(false);
+  const [toastMsg, setToastMsg] = useState('');
+  const toastTimerRef = useRef(null);
+
+  const showToast = useCallback((msg) => {
+    setToastMsg(msg);
+    if (toastTimerRef.current) clearTimeout(toastTimerRef.current);
+    toastTimerRef.current = setTimeout(() => setToastMsg(''), 3000);
+  }, []);
+
+  useEffect(() => {
+    document.body.classList.add('buyer-portal-active');
+    return () => {
+      document.body.classList.remove('buyer-portal-active');
+      if (toastTimerRef.current) clearTimeout(toastTimerRef.current);
+    };
+  }, []);
 
   const loadDashboard = useCallback(
     async (forceRefresh = false) => {
@@ -125,14 +148,25 @@ export default function BuyerDashboardView({ token }) {
         }
         setData(json.data);
         setCacheMeta(json.cache || null);
+        if (forceRefresh) {
+          if (json.cache?.status === 'refreshed') {
+            showToast('Data WIP terbaru berhasil disinkronkan dari Odoo.');
+          } else {
+            showToast('Data sudah paling baru (auto-sync tiap 15 menit).');
+          }
+        }
       } catch (err) {
-        setError(err.message || 'Terjadi kesalahan saat memuat data.');
+        if (forceRefresh) {
+          showToast(err.message || 'Gagal memperbarui data.');
+        } else {
+          setError(err.message || 'Terjadi kesalahan saat memuat data.');
+        }
       } finally {
         setLoading(false);
         setRefreshing(false);
       }
     },
-    [token]
+    [token, showToast]
   );
 
   useEffect(() => {
@@ -351,7 +385,10 @@ export default function BuyerDashboardView({ token }) {
             <button
               type="button"
               className="buyer-btn buyer-btn-secondary"
-              onClick={() => exportBuyerItemsToCsv(data.buyer_name, filteredItems)}
+              onClick={() => {
+                exportBuyerItemsToCsv(data.buyer_name, filteredItems);
+                showToast(`Berhasil mengekspor ${formatIntId(filteredItems.length)} item PO ke CSV.`);
+              }}
               disabled={filteredItems.length === 0}
               title="Unduh tabel PO sesuai filter ke file CSV (Excel)"
             >
@@ -509,6 +546,33 @@ export default function BuyerDashboardView({ token }) {
               )}
             </div>
           </div>
+        </section>
+
+        {/* 3B. COMPACT 4 STATUS FILTER PILLS */}
+        <section className="buyer-status-grid">
+          {STATUS_PILLS.map((pill) => {
+            const isSelected = filters.status === pill.key;
+            return (
+              <button
+                key={pill.key}
+                type="button"
+                className={`buyer-status-pill ${isSelected ? 'active' : ''}`}
+                style={{ '--pill-accent': pill.accent }}
+                onClick={() => toggleStatusFilter(pill.key)}
+                title={`Klik untuk filter ${pill.label}`}
+              >
+                <span className="buyer-status-pill-left">
+                  <span className="buyer-status-pill-count">
+                    {formatIntId(pillCounts[pill.key] || 0)}
+                  </span>
+                  <span className="buyer-status-pill-label">{pill.label}</span>
+                </span>
+                {isSelected && (
+                  <span className="buyer-stage-active-pill">Aktif</span>
+                )}
+              </button>
+            );
+          })}
         </section>
 
         {/* 4. SLIM STATUS / ATTENTION BANNER */}
@@ -742,6 +806,13 @@ export default function BuyerDashboardView({ token }) {
           )}
         </section>
       </div>
+
+      {toastMsg && (
+        <div className="buyer-toast" role="status" aria-live="polite">
+          <Check size={14} color="#34d399" />
+          <span>{toastMsg}</span>
+        </div>
+      )}
     </div>
   );
 }
