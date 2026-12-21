@@ -18,8 +18,10 @@ import {
   Truck,
   Search,
   Filter,
-  CheckCheck
+  CheckCheck,
+  Camera
 } from 'lucide-react';
+import ScanSuratJalanModal from '@/components/orders/ScanSuratJalanModal';
 
 function parseProductName(rawName) {
   if (!rawName) return { sku: '', name: '-', color: '' };
@@ -69,6 +71,8 @@ export default function BatchSpreadsheetPage() {
 
   // Global batch helpers
   const [globalSj, setGlobalSj] = useState('');
+  const [scanModalOpen, setScanModalOpen] = useState(false);
+  const [scannedSjImages, setScannedSjImages] = useState([]);
 
   // Editable row values map: { [orderId]: { qtyGradeA, qtyGradeB, noSuratJalan, actualCutting, isDirty } }
   const [rowInputs, setRowInputs] = useState({});
@@ -392,6 +396,54 @@ export default function BatchSpreadsheetPage() {
     };
   }, [displayedOrders, rowInputs]);
 
+  // Apply OCR Scan Surat Jalan result to Batch Spreadsheet
+  const handleApplyScanSj = async (scanData) => {
+    const sjNo = (scanData.noSuratJalan || '').trim();
+    const scannedItems = Array.isArray(scanData.items) ? scanData.items : [];
+    const images = Array.isArray(scanData.images) ? scanData.images : [];
+
+    if (sjNo) {
+      setGlobalSj(sjNo);
+    }
+    if (images.length > 0) {
+      setScannedSjImages(images);
+    }
+
+    // Determine target SO from scan if user hasn't selected one yet
+    const detectedSo = scanData.salesOrder || scannedItems[0]?.salesOrder || '';
+    const needLoadOrders =
+      detectedSo &&
+      detectedSo !== filterSo &&
+      !scannedItems.every((it) => orders.some((o) => Number(o.id) === Number(it.orderId)));
+
+    if (needLoadOrders) {
+      setFilterSo(detectedSo);
+      await loadOrders('', filterStatus, selectedVendor, detectedSo);
+    }
+
+    // Patch rowInputs for all matched items from the SJ photo
+    setRowInputs((prev) => {
+      const next = { ...prev };
+      for (const it of scannedItems) {
+        const oid = Number(it.orderId);
+        if (!oid) continue;
+        next[oid] = {
+          ...(next[oid] || {}),
+          qtyGradeA: Number(it.qtyGradeA || 0),
+          qtyGradeB: Number(it.qtyGradeB || 0),
+          noSuratJalan: sjNo || next[oid]?.noSuratJalan || '',
+          isDirty: true
+        };
+      }
+      return next;
+    });
+
+    setFeedback({
+      text: `📷 Foto SJ "${sjNo || '-'}" berhasil dibaca & mengisi otomatis ${scannedItems.length} SPK! Periksa angka lalu klik Simpan Semua.`,
+      type: 'success'
+    });
+  };
+
   // Submit batch changes to server
   const handleSaveAll = async () => {
     const itemsToSubmit = displayedOrders.map((o) => {
@@ -424,6 +476,7 @@ export default function BatchSpreadsheetPage() {
       if (activeSheet === 'kiriman') {
         const payload = {
           noSuratJalan: globalSj.trim(),
+          sjImages: scannedSjImages,
           items: itemsToSubmit.map((it) => ({
             orderId: it.orderId,
             qtyGradeA: it.qtyGradeA,
@@ -436,6 +489,7 @@ export default function BatchSpreadsheetPage() {
           body: JSON.stringify(payload)
         });
         if (res.success) {
+          setScannedSjImages([]);
           setFeedback({
             text: `✅ Sukses! ${res.successCount} SPK berhasil disimpan dan sedang disinkronkan ke Odoo.`,
             type: 'success'
@@ -870,6 +924,29 @@ export default function BatchSpreadsheetPage() {
               <span style={{ fontSize: '0.75rem', fontWeight: 700, color: 'var(--text-muted)', textTransform: 'uppercase' }}>
                 Alat Cepat Kiriman:
               </span>
+
+              {/* Scan / Foto Surat Jalan (AI OCR Auto-Fill) */}
+              <button
+                type="button"
+                onClick={() => setScanModalOpen(true)}
+                className="btn btn-primary"
+                style={{
+                  height: '30px',
+                  fontSize: '0.76rem',
+                  padding: '0 12px',
+                  gap: '6px',
+                  background: '#4f46e5',
+                  borderColor: '#4f46e5',
+                  color: '#ffffff',
+                  fontWeight: 700
+                }}
+                title="Foto Surat Jalan untuk mengisi No. SJ & Qty otomatis"
+              >
+                <Camera size={14} />
+                <span>
+                  Foto / Scan SJ{scannedSjImages.length > 0 ? ` (${scannedSjImages.length} foto)` : ''}
+                </span>
+              </button>
 
               {/* Global SJ input */}
               <div style={{ display: 'flex', alignItems: 'center', gap: '4px' }}>
@@ -1587,6 +1664,14 @@ export default function BatchSpreadsheetPage() {
           </table>
         </div>
       </div>
+
+      <ScanSuratJalanModal
+        open={scanModalOpen}
+        onClose={() => setScanModalOpen(false)}
+        onApply={handleApplyScanSj}
+        vendorId={isVendorRole ? user?.vendor_id : selectedVendor || null}
+        salesOrder={filterSo || null}
+      />
     </div>
   );
 }

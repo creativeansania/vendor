@@ -19,9 +19,70 @@ export const SHARED_PRODUCTION_MO_FIELDS = [
 ];
 
 /**
- * Sync Grade A producing qty to Odoo MO
+ * Attach 1..5 Surat Jalan photos to the Manufacturing Order Chatter in Odoo so MD can inspect proof directly.
  */
-export async function syncGradeAToOdoo(orderOrWipId, aGrade, { preloadedMo = null, deferWipWrite = false } = {}) {
+export async function attachSuratJalanPhotosToMo({
+  odooMoId,
+  noSuratJalan = '',
+  qtyGradeA = 0,
+  sjImages = [],
+  submittedBy = ''
+}) {
+  if (!odooMoId || !Array.isArray(sjImages) || sjImages.length === 0) return [];
+
+  await adminOdooClient.authenticate();
+  const attachmentIds = [];
+  const safeSj = String(noSuratJalan || 'SJ').replace(/[^A-Za-z0-9._-]+/g, '_');
+
+  for (let i = 0; i < Math.min(5, sjImages.length); i++) {
+    const raw = String(sjImages[i] || '').trim();
+    if (!raw) continue;
+    const match = raw.match(/^data:(image\/[a-zA-Z0-9.+-]+);base64,(.+)$/);
+    const mime = match ? match[1] : 'image/jpeg';
+    const b64Data = match ? match[2] : raw;
+    const ext = mime.includes('png') ? 'png' : 'jpg';
+    const fileName = `SJ_${safeSj}_hal${i + 1}.${ext}`;
+
+    try {
+      const attId = await adminOdooClient._callObject('ir.attachment', 'create', [{
+        name: fileName,
+        type: 'binary',
+        datas: b64Data,
+        res_model: 'mrp.production',
+        res_id: Number(odooMoId),
+        mimetype: mime
+      }]);
+      if (attId) attachmentIds.push(attId);
+    } catch (e) {
+      console.warn(`[attachSuratJalanPhotosToMo] Attachment #${i + 1} error on MO #${odooMoId}:`, e.message);
+    }
+  }
+
+  if (attachmentIds.length > 0) {
+    const bodyHtml = `<p><b>📷 Foto Surat Jalan Vendor</b><br/>No. SJ: <b>${noSuratJalan || '-'}</b><br/>Qty Grade A (input vendor): <b>${Number(qtyGradeA || 0)} pcs</b>${submittedBy ? `<br/>Diinput oleh: ${submittedBy}` : ''}</p>`;
+    try {
+      await adminOdooClient._callObject('mrp.production', 'message_post', [[Number(odooMoId)]], {
+        body: bodyHtml,
+        message_type: 'comment',
+        subtype_xmlid: 'mail.mt_note',
+        attachment_ids: attachmentIds
+      });
+    } catch (postErr) {
+      console.warn(`[attachSuratJalanPhotosToMo] message_post warning on MO #${odooMoId}:`, postErr.message);
+    }
+  }
+
+  return attachmentIds;
+}
+
+/**
+ * Sync Grade A producing qty to Odoo MO (and optionally attach Surat Jalan photo proof to MO Chatter)
+ */
+export async function syncGradeAToOdoo(
+  orderOrWipId,
+  aGrade,
+  { preloadedMo = null, deferWipWrite = false, noSuratJalan = '', sjImages = [], submittedBy = '' } = {}
+) {
   const odooWipId = typeof orderOrWipId === 'object' ? orderOrWipId.odoo_wip_id : orderOrWipId;
   const odooMoId = typeof orderOrWipId === 'object' ? orderOrWipId.odoo_mo_id : null;
   if (!odooWipId && !odooMoId) return {};
@@ -71,6 +132,16 @@ export async function syncGradeAToOdoo(orderOrWipId, aGrade, { preloadedMo = nul
   if (odooWipId && !deferWipWrite) {
     await adminOdooClient._callObject('x_monitoring_wip_vendo', 'write', [[odooWipId], wipUpdateVals], {
       context: { tracking_disable: true, no_automation: true }
+    });
+  }
+
+  if (odooMoId && Array.isArray(sjImages) && sjImages.length > 0) {
+    await attachSuratJalanPhotosToMo({
+      odooMoId,
+      noSuratJalan: noSuratJalan || (typeof orderOrWipId === 'object' ? orderOrWipId.no_surat_jalan_sfp : ''),
+      qtyGradeA: aGrade,
+      sjImages,
+      submittedBy
     });
   }
 
@@ -182,6 +253,16 @@ export async function syncGradeBToOdoo(orderOrWipId, bGrade, { preloadedMo = nul
   if (odooWipId && !deferWipWrite) {
     await adminOdooClient._callObject('x_monitoring_wip_vendo', 'write', [[odooWipId], wipUpdateVals], {
       context: { tracking_disable: true, no_automation: true }
+    });
+  }
+
+  if (odooMoId && Array.isArray(sjImages) && sjImages.length > 0) {
+    await attachSuratJalanPhotosToMo({
+      odooMoId,
+      noSuratJalan: noSuratJalan || (typeof orderOrWipId === 'object' ? orderOrWipId.no_surat_jalan_sfp : ''),
+      qtyGradeA: aGrade,
+      sjImages,
+      submittedBy
     });
   }
 

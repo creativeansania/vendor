@@ -353,6 +353,8 @@ export function useOrderDetail(orderId) {
     handleFillCuttingWithTargetSpk: cuttingState.handleFillCuttingWithTargetSpk,
     handleFillCuttingWithEstimasiSpb: cuttingState.handleFillCuttingWithEstimasiSpb,
     setPresetGradeA: productionState.setPresetGradeA,
+    sjImages: productionState.sjImages,
+    setSjImages: productionState.setSjImages,
     handleRequestSubmitCutting: cuttingState.handleRequestSubmitCutting,
     executeSubmitCutting: cuttingState.executeSubmitCutting,
     handleRequestSubmitGradeA: productionState.handleRequestSubmitGradeA,

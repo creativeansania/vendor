@@ -13,6 +13,7 @@ export function useProductionState({
   const [gradeB, setGradeB] = useState('');
   const [noSuratJalanGradeA, setNoSuratJalanGradeA] = useState('');
   const [noSuratJalanGradeB, setNoSuratJalanGradeB] = useState('');
+  const [sjImages, setSjImages] = useState([]);
   const [sisaPanjang, setSisaPanjang] = useState('');
   const [sisaSedang, setSisaSedang] = useState('');
   const [sisaPendek, setSisaPendek] = useState('');
@@ -48,11 +49,13 @@ export function useProductionState({
         method: 'POST',
         body: JSON.stringify({
           qtyGradeA: aVal,
-          noSuratJalan: sjVal
+          noSuratJalan: sjVal,
+          sjImages
         })
       });
 
       if (res.success) {
+        setSjImages([]);
         setFeedback({ text: res.message || 'Qty Grade A dan Surat Jalan berhasil dikirim ke Odoo!', type: 'success' });
         loadData();
       } else {
@@ -271,6 +274,8 @@ export function useProductionState({
     setNoSuratJalanGradeA,
     noSuratJalanGradeB,
     setNoSuratJalanGradeB,
+    sjImages,
+    setSjImages,
     sisaPanjang,
     setSisaPanjang,
     sisaSedang,

@@ -153,6 +153,8 @@ function OrderDetailContent() {
             setNoSuratJalanGradeA={detail.setNoSuratJalanGradeA}
             noSuratJalanGradeB={detail.noSuratJalanGradeB}
             setNoSuratJalanGradeB={detail.setNoSuratJalanGradeB}
+            sjImages={detail.sjImages}
+            setSjImages={detail.setSjImages}
             setPresetGradeA={detail.setPresetGradeA}
             canEditGradeA={detail.canEditGradeA}
             canEditGradeB={detail.canEditGradeB}

@@ -138,7 +138,7 @@ export async function submitProductionResult({
 /**
  * Submit Grade A only (locks Grade A once MO state is done)
  */
-export async function submitGradeA({ user, orderId, qtyGradeA, noSuratJalan }) {
+export async function submitGradeA({ user, orderId, qtyGradeA, noSuratJalan, sjImages = [] }) {
   const { order } = await getOrderDetails({ user, orderId, includeRawMoves: false });
 
   if (order.is_grade_a_locked && user.role !== 'master_admin' && !order.is_unlocked_by_admin) {
@@ -179,7 +179,12 @@ export async function submitGradeA({ user, orderId, qtyGradeA, noSuratJalan }) {
   scheduleOutboxExecution({
     outboxId,
     order,
-    taskFn: () => syncGradeAToOdoo(order, aGrade)
+    taskFn: () =>
+      syncGradeAToOdoo(order, aGrade, {
+        noSuratJalan: suratJalan,
+        sjImages: Array.isArray(sjImages) ? sjImages.slice(0, 5) : [],
+        submittedBy: user?.full_name || user?.username || ''
+      })
   });
 
   return {

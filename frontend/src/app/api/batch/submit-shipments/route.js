@@ -13,6 +13,7 @@ export async function POST(req) {
 
     const body = await req.json();
     const globalSj = (body.noSuratJalan || '').trim();
+    const sjImages = Array.isArray(body.sjImages) ? body.sjImages.slice(0, 5) : [];
     const items = Array.isArray(body.items) ? body.items : [];
 
     if (items.length === 0) {
@@ -41,7 +42,8 @@ export async function POST(req) {
             user: auth.user,
             orderId,
             qtyGradeA: qtyA,
-            noSuratJalan: suratJalan
+            noSuratJalan: suratJalan,
+            sjImages
           });
         }
 

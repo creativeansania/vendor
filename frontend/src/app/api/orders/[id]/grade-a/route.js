@@ -16,12 +16,14 @@ export async function POST(req, { params }) {
 
     const qtyGradeA = body.qtyGradeA !== undefined ? body.qtyGradeA : body.qty_grade_a;
     const noSuratJalan = body.noSuratJalan !== undefined ? body.noSuratJalan : (body.no_surat_jalan || body.no_surat_jalan_sfp);
+    const sjImages = Array.isArray(body.sjImages) ? body.sjImages.slice(0, 5) : [];
 
     const result = await wipService.submitGradeA({
       user: auth.user,
       orderId: Number(id),
       qtyGradeA,
-      noSuratJalan
+      noSuratJalan,
+      sjImages
     });
 
     return NextResponse.json(result);
