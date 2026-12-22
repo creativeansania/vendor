@@ -8,7 +8,8 @@ import {
 } from '@/lib/services/stockOpname/stockOpnameRepo';
 import {
   getOdooOnHandMap,
-  applyTestingOpnameToOdoo
+  applyTestingOpnameToOdoo,
+  applySelectedOpnameToOdoo
 } from '@/lib/services/stockOpname/stockOpnameOdooService';
 
 export const maxDuration = 60;
@@ -104,6 +105,30 @@ export async function POST(req) {
       const cfg = await getSoConfig();
       const targetUrl = String(body?.google_sheet_webhook_url || cfg.google_sheet_webhook_url || '').trim();
       const result = await fullSyncToGoogleSheet(targetUrl);
+      return NextResponse.json({ success: true, ...result });
+    }
+
+    if (action === 'push_selected_odoo') {
+      const selectedKeys = Array.isArray(body?.selected_keys) ? body.selected_keys : [];
+      const zeroOtherLotsOnSelected = body?.zero_other_lots_on_selected !== false;
+      const zeroUncountedInSheet = Boolean(body?.zero_uncounted_in_sheet);
+      const zeroUncountedWarehouse = String(body?.warehouse_code || '').trim();
+      const zeroUncountedSheet = String(body?.sheet || '').trim();
+      const applyImmediately = Boolean(body?.apply_immediately);
+
+      const entries = await listSoEntries({ limit: 5000 });
+      const recaps = aggregateSoRecap(entries);
+
+      const result = await applySelectedOpnameToOdoo({
+        recapItems: recaps,
+        selectedKeys,
+        zeroOtherLotsOnSelected,
+        zeroUncountedInSheet,
+        zeroUncountedWarehouse,
+        zeroUncountedSheet,
+        applyImmediately
+      });
+
       return NextResponse.json({ success: true, ...result });
     }
 
