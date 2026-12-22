@@ -1,0 +1,363 @@
+import { supabaseServer } from '../../supabaseServer.js';
+import {
+  SO_SHEETS,
+  SO_SHEET_BY_KEY,
+  SO_WAREHOUSE_BY_CODE
+} from './stockOpnameConfig.js';
+
+const ENTRY_ACTION = 'stock_opname_entry';
+const CONFIG_ACTION = 'stock_opname_config';
+const SYSTEM_USER_ID = 0;
+
+function normalizeEntryRow(row) {
+  if (!row || !row.after_data) return null;
+  const d = row.after_data;
+  return {
+    id: row.id,
+    sheet: d.sheet || 'TESTING',
+    warehouse_code: d.warehouse_code || 'WHGB',
+    location_id: d.location_id || SO_WAREHOUSE_BY_CODE[d.warehouse_code]?.locationId || null,
+    counter_name: d.counter_name || 'Tanpa Nama',
+    is_manual: Boolean(d.is_manual),
+    odoo_product_id: d.odoo_product_id ? Number(d.odoo_product_id) : null,
+    sku: d.sku || '',
+    product_name: d.product_name || '',
+    lot_name: d.lot_name || '',
+    qty: Number(d.qty || 0),
+    uom: d.uom || 'pcs',
+    area_note: d.area_note || '',
+    sheet_synced: Boolean(d.sheet_synced),
+    sheet_synced_at: d.sheet_synced_at || null,
+    created_at: d.created_at || row.created_at,
+    updated_at: d.updated_at || row.created_at
+  };
+}
+
+export async function getSoConfig() {
+  const { data: rows } = await supabaseServer
+    .from('audit_logs')
+    .select('id, after_data, created_at')
+    .eq('user_id', SYSTEM_USER_ID)
+    .eq('action', CONFIG_ACTION)
+    .eq('reason', 'default')
+    .order('id', { ascending: false })
+    .limit(1);
+
+  const cfg = rows?.[0]?.after_data || {};
+  return {
+    row_id: rows?.[0]?.id || null,
+    google_sheet_webhook_url: cfg.google_sheet_webhook_url || process.env.SO_GOOGLE_SHEET_WEBHOOK_URL || '',
+    google_sheet_view_url: cfg.google_sheet_view_url || '',
+    session_label: cfg.session_label || 'Stock Opname 2026',
+    updated_at: cfg.updated_at || rows?.[0]?.created_at || null
+  };
+}
+
+export async function saveSoConfig({ google_sheet_webhook_url, google_sheet_view_url, session_label }) {
+  const existing = await getSoConfig();
+  const nextPayload = {
+    google_sheet_webhook_url:
+      google_sheet_webhook_url !== undefined
+        ? String(google_sheet_webhook_url || '').trim()
+        : existing.google_sheet_webhook_url,
+    google_sheet_view_url:
+      google_sheet_view_url !== undefined
+        ? String(google_sheet_view_url || '').trim()
+        : existing.google_sheet_view_url,
+    session_label:
+      session_label !== undefined
+        ? String(session_label || '').trim() || 'Stock Opname 2026'
+        : existing.session_label,
+    updated_at: new Date().toISOString()
+  };
+
+  if (existing.row_id) {
+    const { error } = await supabaseServer
+      .from('audit_logs')
+      .update({ after_data: nextPayload })
+      .eq('id', existing.row_id);
+    if (error) throw new Error(`Gagal menyimpan konfigurasi SO: ${error.message}`);
+  } else {
+    const { error } = await supabaseServer.from('audit_logs').insert({
+      user_id: SYSTEM_USER_ID,
+      action: CONFIG_ACTION,
+      reason: 'default',
+      after_data: nextPayload
+    });
+    if (error) throw new Error(`Gagal membuat konfigurasi SO: ${error.message}`);
+  }
+
+  return getSoConfig();
+}
+
+export async function listSoEntries({ sheet = '', warehouseCode = '', counterName = '', limit = 500 } = {}) {
+  let q = supabaseServer
+    .from('audit_logs')
+    .select('id, reason, after_data, created_at')
+    .eq('user_id', SYSTEM_USER_ID)
+    .eq('action', ENTRY_ACTION)
+    .order('id', { ascending: false })
+    .limit(limit);
+
+  if (sheet && warehouseCode) {
+    q = q.eq('reason', `${sheet}|${warehouseCode}`);
+  } else if (sheet) {
+    q = q.like('reason', `${sheet}|%`);
+  } else if (warehouseCode) {
+    q = q.like('reason', `%|${warehouseCode}`);
+  }
+
+  const { data, error } = await q;
+  if (error) {
+    throw new Error(`Gagal membaca data Stock Opname: ${error.message}`);
+  }
+
+  let list = (data || []).map(normalizeEntryRow).filter(Boolean);
+  if (counterName) {
+    const target = String(counterName).trim().toLowerCase();
+    list = list.filter((e) => e.counter_name.toLowerCase() === target);
+  }
+  return list;
+}
+
+export async function createSoEntry({
+  sheet,
+  warehouse_code,
+  counter_name,
+  is_manual = false,
+  odoo_product_id = null,
+  sku = '',
+  product_name,
+  lot_name = '',
+  qty,
+  uom = 'pcs',
+  area_note = ''
+}) {
+  const sheetDef = SO_SHEET_BY_KEY[sheet];
+  if (!sheetDef) throw new Error(`Sheet "${sheet}" tidak valid.`);
+
+  const wh = SO_WAREHOUSE_BY_CODE[warehouse_code];
+  if (!wh) throw new Error(`Gudang "${warehouse_code}" tidak valid (pilih WHGB, WHSX, atau WHRDM).`);
+
+  const cleanCounter = String(counter_name || '').trim();
+  if (!cleanCounter) throw new Error('Nama petugas wajib diisi.');
+
+  const cleanProduct = String(product_name || '').trim();
+  if (!cleanProduct) throw new Error('Produk wajib dipilih atau ditulis manual.');
+
+  const numQty = Number(qty);
+  if (!Number.isFinite(numQty) || numQty < 0) {
+    throw new Error('Qty harus berupa angka valid (>= 0).');
+  }
+
+  const nowIso = new Date().toISOString();
+  const payload = {
+    sheet: sheetDef.key,
+    warehouse_code: wh.code,
+    location_id: wh.locationId,
+    counter_name: cleanCounter,
+    is_manual: Boolean(is_manual || sheetDef.manualOnly || !odoo_product_id),
+    odoo_product_id: odoo_product_id ? Number(odoo_product_id) : null,
+    sku: String(sku || '').trim(),
+    product_name: cleanProduct,
+    lot_name: String(lot_name || '').trim(),
+    qty: Math.round(numQty * 1000) / 1000,
+    uom: String(uom || sheetDef.defaultUom || 'pcs').trim(),
+    area_note: String(area_note || '').trim(),
+    sheet_synced: false,
+    sheet_synced_at: null,
+    created_at: nowIso,
+    updated_at: nowIso
+  };
+
+  const { data: inserted, error } = await supabaseServer
+    .from('audit_logs')
+    .insert({
+      user_id: SYSTEM_USER_ID,
+      action: ENTRY_ACTION,
+      reason: `${sheetDef.key}|${wh.code}`,
+      after_data: payload
+    })
+    .select('id, reason, after_data, created_at')
+    .single();
+
+  if (error) throw new Error(`Gagal menyimpan input Stock Opname: ${error.message}`);
+
+  const entry = normalizeEntryRow(inserted);
+
+  // Best-effort live append to Google Spreadsheet webhook if configured
+  const cfg = await getSoConfig();
+  if (cfg.google_sheet_webhook_url) {
+    const synced = await pushEntryToGoogleSheet(cfg.google_sheet_webhook_url, entry);
+    if (synced) {
+      const syncedIso = new Date().toISOString();
+      await supabaseServer
+        .from('audit_logs')
+        .update({
+          after_data: { ...payload, sheet_synced: true, sheet_synced_at: syncedIso }
+        })
+        .eq('id', entry.id);
+      entry.sheet_synced = true;
+      entry.sheet_synced_at = syncedIso;
+    }
+  }
+
+  return entry;
+}
+
+export async function updateSoEntry(id, { qty, lot_name, area_note }) {
+  const numId = Number(id);
+  if (!numId) throw new Error('ID entry tidak valid.');
+
+  const { data: existingRow, error: readErr } = await supabaseServer
+    .from('audit_logs')
+    .select('id, reason, after_data, created_at')
+    .eq('id', numId)
+    .eq('user_id', SYSTEM_USER_ID)
+    .eq('action', ENTRY_ACTION)
+    .single();
+
+  if (readErr || !existingRow) throw new Error('Data input Stock Opname tidak ditemukan.');
+
+  const cur = existingRow.after_data || {};
+  const nextQty = qty !== undefined ? Number(qty) : Number(cur.qty || 0);
+  if (!Number.isFinite(nextQty) || nextQty < 0) {
+    throw new Error('Qty harus berupa angka valid (>= 0).');
+  }
+
+  const nextPayload = {
+    ...cur,
+    qty: Math.round(nextQty * 1000) / 1000,
+    lot_name: lot_name !== undefined ? String(lot_name || '').trim() : cur.lot_name || '',
+    area_note: area_note !== undefined ? String(area_note || '').trim() : cur.area_note || '',
+    sheet_synced: false,
+    updated_at: new Date().toISOString()
+  };
+
+  const { data: updated, error: updErr } = await supabaseServer
+    .from('audit_logs')
+    .update({ after_data: nextPayload })
+    .eq('id', numId)
+    .select('id, reason, after_data, created_at')
+    .single();
+
+  if (updErr) throw new Error(`Gagal mengubah input SO: ${updErr.message}`);
+  return normalizeEntryRow(updated);
+}
+
+export async function deleteSoEntry(id) {
+  const numId = Number(id);
+  if (!numId) throw new Error('ID entry tidak valid.');
+
+  const { error } = await supabaseServer
+    .from('audit_logs')
+    .delete()
+    .eq('id', numId)
+    .eq('user_id', SYSTEM_USER_ID)
+    .eq('action', ENTRY_ACTION);
+
+  if (error) throw new Error(`Gagal menghapus input SO: ${error.message}`);
+  return { deleted: true, id: numId };
+}
+
+/**
+ * Aggregate partial inputs into totals per (sheet, warehouse_code, product, lot)
+ */
+export function aggregateSoRecap(entries = []) {
+  const map = new Map();
+  for (const e of entries) {
+    const prodKey = e.odoo_product_id ? `id:${e.odoo_product_id}` : `manual:${e.product_name.toLowerCase()}`;
+    const lotKey = String(e.lot_name || '').trim().toUpperCase();
+    const key = `${e.sheet}|${e.warehouse_code}|${prodKey}|${lotKey}`;
+    if (!map.has(key)) {
+      map.set(key, {
+        key,
+        sheet: e.sheet,
+        warehouse_code: e.warehouse_code,
+        location_id: e.location_id,
+        is_manual: e.is_manual,
+        odoo_product_id: e.odoo_product_id,
+        sku: e.sku || '-',
+        product_name: e.product_name,
+        lot_name: e.lot_name || '',
+        uom: e.uom || 'pcs',
+        total_qty: 0,
+        entry_count: 0,
+        counters_set: new Set()
+      });
+    }
+    const rec = map.get(key);
+    rec.total_qty = Math.round((rec.total_qty + Number(e.qty || 0)) * 1000) / 1000;
+    rec.entry_count += 1;
+    if (e.counter_name) rec.counters_set.add(e.counter_name);
+  }
+
+  return Array.from(map.values())
+    .map(({ counters_set, ...rest }) => ({
+      ...rest,
+      counters: Array.from(counters_set)
+    }))
+    .sort((a, b) => {
+      if (a.sheet !== b.sheet) return a.sheet.localeCompare(b.sheet);
+      if (a.warehouse_code !== b.warehouse_code) return a.warehouse_code.localeCompare(b.warehouse_code);
+      return a.product_name.localeCompare(b.product_name);
+    });
+}
+
+export async function pushEntryToGoogleSheet(webhookUrl, entry) {
+  if (!webhookUrl) return false;
+  try {
+    const res = await fetch(webhookUrl, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ action: 'append_entry', entry }),
+      redirect: 'follow'
+    });
+    return res.ok;
+  } catch (err) {
+    console.warn('[StockOpname] Google Sheet append warning:', err.message);
+    return false;
+  }
+}
+
+export async function fullSyncToGoogleSheet(webhookUrl) {
+  if (!webhookUrl) {
+    throw new Error('URL Web App Google Apps Script belum diisi.');
+  }
+
+  const entries = await listSoEntries({ limit: 5000 });
+  const chronological = [...entries].reverse();
+  const recaps = aggregateSoRecap(chronological);
+
+  const res = await fetch(webhookUrl, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({
+      action: 'full_sync',
+      sheets: SO_SHEETS.map((s) => s.key),
+      entries: chronological,
+      recaps
+    }),
+    redirect: 'follow'
+  });
+
+  const text = await res.text();
+  if (!res.ok) {
+    throw new Error(`Google Sheets menolak sync (HTTP ${res.status}): ${text.slice(0, 200)}`);
+  }
+
+  let parsed = null;
+  try {
+    parsed = JSON.parse(text);
+  } catch {}
+
+  if (parsed && parsed.ok === false) {
+    throw new Error(`Google Apps Script error: ${parsed.error || parsed.message || 'Unknown error'}`);
+  }
+
+  return {
+    synced_entries: chronological.length,
+    synced_recaps: recaps.length,
+    sheets: SO_SHEETS.map((s) => s.key)
+  };
+}
