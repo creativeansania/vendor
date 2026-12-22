@@ -160,8 +160,8 @@ export default function StockOpnameRecapPage() {
       'Total Hitung Fisik',
       'Satuan',
       'On Hand Odoo',
-      'Selisih Odoo',
-      ...(refSheetConnected ? ['Stok Sheet 2027', 'Selisih Sheet 2027'] : []),
+      'Selisih (Fisik - Odoo)',
+      ...(refSheetConnected ? ['Stok Sheet 2027', 'Selisih (Fisik - Sheet)', 'Selisih (Odoo - Sheet)'] : []),
       'Jumlah Input',
       'Petugas'
     ];
@@ -176,7 +176,7 @@ export default function StockOpnameRecapPage() {
       r.uom,
       r.odoo_on_hand ?? '',
       r.diff_qty ?? '',
-      ...(refSheetConnected ? [r.ref_sheet_stock ?? '', r.diff_ref_sheet ?? ''] : []),
+      ...(refSheetConnected ? [r.ref_sheet_stock ?? '', r.diff_ref_sheet ?? '', r.diff_odoo_vs_sheet ?? ''] : []),
       r.entry_count,
       (r.counters || []).join('; ')
     ]);
@@ -731,11 +731,12 @@ export default function StockOpnameRecapPage() {
                   <th style={{ padding: '10px 10px' }}>Lot</th>
                   <th style={{ padding: '10px 10px', textAlign: 'right' }}>Total Fisik</th>
                   <th style={{ padding: '10px 10px', textAlign: 'right' }}>On Hand Odoo</th>
-                  <th style={{ padding: '10px 10px', textAlign: 'right' }}>Selisih Odoo</th>
+                  <th style={{ padding: '10px 10px', textAlign: 'right' }}>Fisik - Odoo</th>
                   {refSheetConnected && (
                     <>
                       <th style={{ padding: '10px 10px', textAlign: 'right' }}>Stok Sheet 2027</th>
-                      <th style={{ padding: '10px 10px', textAlign: 'right' }}>Selisih Sheet</th>
+                      <th style={{ padding: '10px 10px', textAlign: 'right' }}>Fisik - Sheet</th>
+                      <th style={{ padding: '10px 10px', textAlign: 'right' }}>Odoo - Sheet</th>
                     </>
                   )}
                   <th style={{ padding: '10px 14px' }}>Petugas (Input)</th>
@@ -744,13 +745,13 @@ export default function StockOpnameRecapPage() {
               <tbody>
                 {loading ? (
                   <tr>
-                    <td colSpan={refSheetConnected ? 11 : 9} style={{ padding: '28px', textAlign: 'center', color: 'var(--text-muted)' }}>
+                    <td colSpan={refSheetConnected ? 12 : 9} style={{ padding: '28px', textAlign: 'center', color: 'var(--text-muted)' }}>
                       Memuat data rekap...
                     </td>
                   </tr>
                 ) : recaps.length === 0 ? (
                   <tr>
-                    <td colSpan={refSheetConnected ? 11 : 9} style={{ padding: '28px', textAlign: 'center', color: 'var(--text-muted)' }}>
+                    <td colSpan={refSheetConnected ? 12 : 9} style={{ padding: '28px', textAlign: 'center', color: 'var(--text-muted)' }}>
                       Belum ada data input Stock Opname pada filter ini.
                     </td>
                   </tr>
@@ -837,6 +838,24 @@ export default function StockOpnameRecapPage() {
                               {r.diff_ref_sheet === null
                                 ? '—'
                                 : `${r.diff_ref_sheet > 0 ? '+' : ''}${formatNum(r.diff_ref_sheet)}`}
+                            </td>
+                            <td
+                              style={{
+                                padding: '9px 10px',
+                                textAlign: 'right',
+                                fontWeight: 700,
+                                fontVariantNumeric: 'tabular-nums',
+                                color:
+                                  r.diff_odoo_vs_sheet > 0
+                                    ? 'var(--status-sky)'
+                                    : r.diff_odoo_vs_sheet < 0
+                                      ? 'var(--status-amber)'
+                                      : 'var(--text-muted)'
+                              }}
+                            >
+                              {r.diff_odoo_vs_sheet === null
+                                ? '—'
+                                : `${r.diff_odoo_vs_sheet > 0 ? '+' : ''}${formatNum(r.diff_odoo_vs_sheet)}`}
                             </td>
                           </>
                         )}

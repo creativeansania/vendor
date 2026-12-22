@@ -81,6 +81,11 @@ export async function GET(req) {
         }
       }
 
+      const diffOdooVsSheet =
+        odooOnHand !== null && refSheetStock !== null
+          ? Math.round((odooOnHand - refSheetStock) * 1000) / 1000
+          : null;
+
       return {
         ...r,
         odoo_on_hand: odooOnHand,
@@ -89,7 +94,8 @@ export async function GET(req) {
         ref_sheet_stock: refSheetStock,
         ref_sheet_scope: refSheetScope,
         diff_ref_sheet:
-          refSheetStock !== null ? Math.round((r.total_qty - refSheetStock) * 1000) / 1000 : null
+          refSheetStock !== null ? Math.round((r.total_qty - refSheetStock) * 1000) / 1000 : null,
+        diff_odoo_vs_sheet: diffOdooVsSheet
       };
     });
 
