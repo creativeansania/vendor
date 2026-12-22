@@ -8,6 +8,8 @@ import {
 const ENTRY_ACTION = 'stock_opname_entry';
 const CONFIG_ACTION = 'stock_opname_config';
 const SYSTEM_USER_ID = 0;
+const REF_SHEET_CACHE_TTL_MS = 5 * 60 * 1000; // 5 minutes
+let refSheetCache = { url: '', ts: 0, data: null };
 
 function normalizeEntryRow(row) {
   if (!row || !row.after_data) return null;
@@ -50,12 +52,18 @@ export async function getSoConfig() {
     row_id: rows?.[0]?.id || null,
     google_sheet_webhook_url: cfg.google_sheet_webhook_url || process.env.SO_GOOGLE_SHEET_WEBHOOK_URL || '',
     google_sheet_view_url: cfg.google_sheet_view_url || '',
+    ref_stock_sheet_url: cfg.ref_stock_sheet_url || process.env.SO_REF_STOCK_SHEET_URL || '',
     session_label: cfg.session_label || 'Stock Opname 2026',
     updated_at: cfg.updated_at || rows?.[0]?.created_at || null
   };
 }
 
-export async function saveSoConfig({ google_sheet_webhook_url, google_sheet_view_url, session_label }) {
+export async function saveSoConfig({
+  google_sheet_webhook_url,
+  google_sheet_view_url,
+  ref_stock_sheet_url,
+  session_label
+}) {
   const existing = await getSoConfig();
   const nextPayload = {
     google_sheet_webhook_url:
@@ -66,6 +74,10 @@ export async function saveSoConfig({ google_sheet_webhook_url, google_sheet_view
       google_sheet_view_url !== undefined
         ? String(google_sheet_view_url || '').trim()
         : existing.google_sheet_view_url,
+    ref_stock_sheet_url:
+      ref_stock_sheet_url !== undefined
+        ? String(ref_stock_sheet_url || '').trim()
+        : existing.ref_stock_sheet_url,
     session_label:
       session_label !== undefined
         ? String(session_label || '').trim() || 'Stock Opname 2026'
@@ -373,4 +385,55 @@ export async function fullSyncToGoogleSheet(webhookUrl) {
     synced_recaps: recaps.length,
     sheets: SO_SHEETS.map((s) => s.key)
   };
+}
+
+/**
+ * Fetch stock map from external reference Google Spreadsheet (e.g. 2027-STOCK GUDANG) via read-only Apps Script Web App.
+ * Returns { by_wh_sku: { "WHGB|SKU": qty }, by_sku: { "SKU": qty }, fetched_at, sku_count }
+ */
+export async function getRefSheetStockMap({ url = '', forceRefresh = false } = {}) {
+  const targetUrl = String(url || '').trim();
+  if (!targetUrl) return null;
+
+  if (
+    !forceRefresh &&
+    refSheetCache.data &&
+    refSheetCache.url === targetUrl &&
+    Date.now() - refSheetCache.ts < REF_SHEET_CACHE_TTL_MS
+  ) {
+    return refSheetCache.data;
+  }
+
+  const res = await fetch(targetUrl, {
+    method: 'GET',
+    redirect: 'follow',
+    cache: 'no-store'
+  });
+
+  const text = await res.text();
+  if (!res.ok) {
+    throw new Error(`Gagal membaca Spreadsheet referensi (HTTP ${res.status})`);
+  }
+
+  let parsed = null;
+  try {
+    parsed = JSON.parse(text);
+  } catch {
+    throw new Error('Respons Spreadsheet referensi bukan JSON valid (pastikan deploy Web App: Anyone).');
+  }
+
+  if (!parsed || parsed.ok === false) {
+    throw new Error(parsed?.error || parsed?.message || 'Spreadsheet referensi mengembalikan error.');
+  }
+
+  const normalized = {
+    by_wh_sku: parsed.by_wh_sku || {},
+    by_sku: parsed.by_sku || {},
+    tabs_scanned: parsed.tabs_scanned || 0,
+    sku_count: parsed.sku_count || Object.keys(parsed.by_sku || {}).length,
+    fetched_at: parsed.fetched_at || new Date().toISOString()
+  };
+
+  refSheetCache = { url: targetUrl, ts: Date.now(), data: normalized };
+  return normalized;
 }

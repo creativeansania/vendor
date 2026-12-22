@@ -37,6 +37,7 @@ export default function StockOpnameRecapPage() {
   const [filterWarehouse, setFilterWarehouse] = useState('');
   const [filterSheet, setFilterSheet] = useState('');
   const [includeOdoo, setIncludeOdoo] = useState(true);
+  const [includeRefSheet, setIncludeRefSheet] = useState(true);
 
   const [recaps, setRecaps] = useState([]);
   const [summaryBySheet, setSummaryBySheet] = useState({});
@@ -46,6 +47,8 @@ export default function StockOpnameRecapPage() {
   // Google Sheets sync status (URL stored securely on server)
   const [sheetConnected, setSheetConnected] = useState(false);
   const [sheetViewUrl, setSheetViewUrl] = useState('');
+  const [refSheetConnected, setRefSheetConnected] = useState(false);
+  const [refSheetMeta, setRefSheetMeta] = useState(null);
   const [syncingSheet, setSyncingSheet] = useState(false);
 
   // Selectable Odoo Physical Inventory Upload (All Sheets)
@@ -57,13 +60,15 @@ export default function StockOpnameRecapPage() {
 
   const [feedback, setFeedback] = useState({ text: '', type: '' });
 
-  const loadRecap = useCallback(async () => {
+  const loadRecap = useCallback(async (forceRefreshRef = false) => {
     setLoading(true);
     try {
       const qs = new URLSearchParams();
       if (filterWarehouse) qs.set('warehouse', filterWarehouse);
       if (filterSheet) qs.set('sheet', filterSheet);
       if (includeOdoo) qs.set('include_odoo', '1');
+      if (!includeRefSheet) qs.set('include_ref', '0');
+      if (forceRefreshRef) qs.set('refresh_ref', '1');
 
       const res = await fetch(`/api/stock-opname/recap?${qs.toString()}`, { cache: 'no-store' });
       const json = await res.json();
@@ -75,6 +80,8 @@ export default function StockOpnameRecapPage() {
       setTotalEntries(json.total_entries || 0);
       setSheetConnected(Boolean(json.sheet_connected));
       setSheetViewUrl(json.google_sheet_view_url || '');
+      setRefSheetConnected(Boolean(json.ref_sheet_connected));
+      setRefSheetMeta(json.ref_sheet_meta || null);
 
       // Keep only selections still present in current filtered view
       const validKeys = new Set(loaded.filter((r) => r.odoo_product_id).map((r) => r.key));
@@ -84,7 +91,7 @@ export default function StockOpnameRecapPage() {
     } finally {
       setLoading(false);
     }
-  }, [filterWarehouse, filterSheet, includeOdoo]);
+  }, [filterWarehouse, filterSheet, includeOdoo, includeRefSheet]);
 
   useEffect(() => {
     loadRecap();
@@ -153,7 +160,8 @@ export default function StockOpnameRecapPage() {
       'Total Hitung Fisik',
       'Satuan',
       'On Hand Odoo',
-      'Selisih',
+      'Selisih Odoo',
+      ...(refSheetConnected ? ['Stok Sheet 2027', 'Selisih Sheet 2027'] : []),
       'Jumlah Input',
       'Petugas'
     ];
@@ -168,6 +176,7 @@ export default function StockOpnameRecapPage() {
       r.uom,
       r.odoo_on_hand ?? '',
       r.diff_qty ?? '',
+      ...(refSheetConnected ? [r.ref_sheet_stock ?? '', r.diff_ref_sheet ?? ''] : []),
       r.entry_count,
       (r.counters || []).join('; ')
     ]);
@@ -346,7 +355,7 @@ export default function StockOpnameRecapPage() {
             </button>
             <button
               type="button"
-              onClick={loadRecap}
+              onClick={() => loadRecap(true)}
               disabled={loading}
               style={{
                 display: 'inline-flex',
@@ -424,9 +433,11 @@ export default function StockOpnameRecapPage() {
             <div>
               <div style={{ fontSize: '0.86rem', fontWeight: 800, color: 'var(--text-primary)' }}>
                 Google Spreadsheet {sheetConnected ? 'Terhubung Aktif' : 'Belum Terhubung'}
+                {refSheetConnected ? ' · Pembanding Sheet 2027 Aktif' : ''}
               </div>
               <div style={{ fontSize: '0.73rem', color: 'var(--text-muted)' }}>
                 Setiap input petugas otomatis masuk ke 11 tab produk. Klik <strong>Sync Semua Tab ke Sheets</strong> setelah ada edit/hapus agar tab REKAP ikut terbaru.
+                {refSheetMeta ? ` (${formatNum(refSheetMeta.sku_count)} SKU dari ${refSheetMeta.tabs_scanned} tab Sheet 2027)` : ''}
               </div>
             </div>
           </div>
@@ -664,6 +675,17 @@ export default function StockOpnameRecapPage() {
                 />
                 Tampilkan On Hand Odoo
               </label>
+
+              {refSheetConnected && (
+                <label style={{ display: 'inline-flex', alignItems: 'center', gap: '5px', fontSize: '0.76rem', color: 'var(--text-secondary)', cursor: 'pointer' }}>
+                  <input
+                    type="checkbox"
+                    checked={includeRefSheet}
+                    onChange={(e) => setIncludeRefSheet(e.target.checked)}
+                  />
+                  Tampilkan Stok Sheet 2027
+                </label>
+              )}
             </div>
 
             {uploadableRecaps.length > 0 && (
@@ -709,20 +731,26 @@ export default function StockOpnameRecapPage() {
                   <th style={{ padding: '10px 10px' }}>Lot</th>
                   <th style={{ padding: '10px 10px', textAlign: 'right' }}>Total Fisik</th>
                   <th style={{ padding: '10px 10px', textAlign: 'right' }}>On Hand Odoo</th>
-                  <th style={{ padding: '10px 10px', textAlign: 'right' }}>Selisih</th>
+                  <th style={{ padding: '10px 10px', textAlign: 'right' }}>Selisih Odoo</th>
+                  {refSheetConnected && (
+                    <>
+                      <th style={{ padding: '10px 10px', textAlign: 'right' }}>Stok Sheet 2027</th>
+                      <th style={{ padding: '10px 10px', textAlign: 'right' }}>Selisih Sheet</th>
+                    </>
+                  )}
                   <th style={{ padding: '10px 14px' }}>Petugas (Input)</th>
                 </tr>
               </thead>
               <tbody>
                 {loading ? (
                   <tr>
-                    <td colSpan={9} style={{ padding: '28px', textAlign: 'center', color: 'var(--text-muted)' }}>
+                    <td colSpan={refSheetConnected ? 11 : 9} style={{ padding: '28px', textAlign: 'center', color: 'var(--text-muted)' }}>
                       Memuat data rekap...
                     </td>
                   </tr>
                 ) : recaps.length === 0 ? (
                   <tr>
-                    <td colSpan={9} style={{ padding: '28px', textAlign: 'center', color: 'var(--text-muted)' }}>
+                    <td colSpan={refSheetConnected ? 11 : 9} style={{ padding: '28px', textAlign: 'center', color: 'var(--text-muted)' }}>
                       Belum ada data input Stock Opname pada filter ini.
                     </td>
                   </tr>
@@ -782,6 +810,36 @@ export default function StockOpnameRecapPage() {
                         >
                           {r.diff_qty === null ? '—' : `${r.diff_qty > 0 ? '+' : ''}${formatNum(r.diff_qty)}`}
                         </td>
+                        {refSheetConnected && (
+                          <>
+                            <td style={{ padding: '9px 10px', textAlign: 'right', color: 'var(--text-secondary)', fontVariantNumeric: 'tabular-nums' }}>
+                              {formatNum(r.ref_sheet_stock)}
+                              {r.ref_sheet_scope === 'all' && (
+                                <span style={{ display: 'block', fontSize: '0.62rem', color: 'var(--text-muted)' }}>
+                                  total sheet
+                                </span>
+                              )}
+                            </td>
+                            <td
+                              style={{
+                                padding: '9px 10px',
+                                textAlign: 'right',
+                                fontWeight: 700,
+                                fontVariantNumeric: 'tabular-nums',
+                                color:
+                                  r.diff_ref_sheet > 0
+                                    ? 'var(--status-emerald)'
+                                    : r.diff_ref_sheet < 0
+                                      ? 'var(--status-rose)'
+                                      : 'var(--text-muted)'
+                              }}
+                            >
+                              {r.diff_ref_sheet === null
+                                ? '—'
+                                : `${r.diff_ref_sheet > 0 ? '+' : ''}${formatNum(r.diff_ref_sheet)}`}
+                            </td>
+                          </>
+                        )}
                         <td style={{ padding: '9px 14px', fontSize: '0.73rem', color: 'var(--text-secondary)' }}>
                           {(r.counters || []).join(', ')} ({r.entry_count}x)
                         </td>

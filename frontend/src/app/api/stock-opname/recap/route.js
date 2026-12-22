@@ -4,7 +4,8 @@ import {
   aggregateSoRecap,
   getSoConfig,
   saveSoConfig,
-  fullSyncToGoogleSheet
+  fullSyncToGoogleSheet,
+  getRefSheetStockMap
 } from '@/lib/services/stockOpname/stockOpnameRepo';
 import {
   getOdooOnHandMap,
@@ -20,6 +21,8 @@ export async function GET(req) {
     const sheet = String(searchParams.get('sheet') || '').trim();
     const warehouse = String(searchParams.get('warehouse') || '').trim();
     const includeOdoo = searchParams.get('include_odoo') === '1';
+    const includeRef = searchParams.get('include_ref') !== '0';
+    const refreshRef = searchParams.get('refresh_ref') === '1';
 
     const [entries, config] = await Promise.all([
       listSoEntries({ sheet, warehouseCode: warehouse, limit: 3000 }),
@@ -28,16 +31,26 @@ export async function GET(req) {
 
     const recaps = aggregateSoRecap(entries);
 
-    let onHandMap = {};
-    if (includeOdoo && recaps.length > 0) {
-      const prodIds = recaps.map((r) => r.odoo_product_id).filter(Boolean);
-      const whCodes = warehouse ? [warehouse] : ['WHGB', 'WHSX', 'WHRDM'];
-      try {
-        onHandMap = await getOdooOnHandMap({ warehouseCodes: whCodes, productIds: prodIds });
-      } catch (odooErr) {
-        console.warn('[API /api/stock-opname/recap] Odoo On Hand fetch warning:', odooErr.message);
-      }
-    }
+    const [onHandMap, refSheetData] = await Promise.all([
+      includeOdoo && recaps.length > 0
+        ? getOdooOnHandMap({
+            warehouseCodes: warehouse ? [warehouse] : ['WHGB', 'WHSX', 'WHRDM'],
+            productIds: recaps.map((r) => r.odoo_product_id).filter(Boolean)
+          }).catch((odooErr) => {
+            console.warn('[API /api/stock-opname/recap] Odoo On Hand fetch warning:', odooErr.message);
+            return {};
+          })
+        : Promise.resolve({}),
+      includeRef && config.ref_stock_sheet_url && recaps.length > 0
+        ? getRefSheetStockMap({
+            url: config.ref_stock_sheet_url,
+            forceRefresh: refreshRef
+          }).catch((refErr) => {
+            console.warn('[API /api/stock-opname/recap] Ref Sheet fetch warning:', refErr.message);
+            return null;
+          })
+        : Promise.resolve(null)
+    ]);
 
     const enrichedRecaps = recaps.map((r) => {
       const lotSuffix = String(r.lot_name || '').trim().toUpperCase();
@@ -52,11 +65,31 @@ export async function GET(req) {
           : prodKey && onHandMap[prodKey] !== undefined
             ? onHandMap[prodKey]
             : null;
+
+      // Match Reference Spreadsheet (2027-STOCK GUDANG) by SKU (+ warehouse if available)
+      const normSku = String(r.sku || '').trim().toUpperCase();
+      let refSheetStock = null;
+      let refSheetScope = null;
+      if (refSheetData && normSku && normSku !== '-' && normSku !== 'MANUAL') {
+        const whSkuKey = `${r.warehouse_code}|${normSku}`;
+        if (refSheetData.by_wh_sku?.[whSkuKey] !== undefined) {
+          refSheetStock = Number(refSheetData.by_wh_sku[whSkuKey]);
+          refSheetScope = 'wh';
+        } else if (refSheetData.by_sku?.[normSku] !== undefined) {
+          refSheetStock = Number(refSheetData.by_sku[normSku]);
+          refSheetScope = 'all';
+        }
+      }
+
       return {
         ...r,
         odoo_on_hand: odooOnHand,
         diff_qty:
-          odooOnHand !== null ? Math.round((r.total_qty - odooOnHand) * 1000) / 1000 : null
+          odooOnHand !== null ? Math.round((r.total_qty - odooOnHand) * 1000) / 1000 : null,
+        ref_sheet_stock: refSheetStock,
+        ref_sheet_scope: refSheetScope,
+        diff_ref_sheet:
+          refSheetStock !== null ? Math.round((r.total_qty - refSheetStock) * 1000) / 1000 : null
       };
     });
 
@@ -79,6 +112,14 @@ export async function GET(req) {
       entries: entries.slice(0, 200),
       sheet_connected: Boolean(config.google_sheet_webhook_url),
       google_sheet_view_url: config.google_sheet_view_url || '',
+      ref_sheet_connected: Boolean(config.ref_stock_sheet_url),
+      ref_sheet_meta: refSheetData
+        ? {
+            tabs_scanned: refSheetData.tabs_scanned,
+            sku_count: refSheetData.sku_count,
+            fetched_at: refSheetData.fetched_at
+          }
+        : null,
       session_label: config.session_label || 'Stock Opname 2026'
     });
   } catch (err) {
@@ -96,6 +137,7 @@ export async function POST(req) {
       const saved = await saveSoConfig({
         google_sheet_webhook_url: body?.google_sheet_webhook_url,
         google_sheet_view_url: body?.google_sheet_view_url,
+        ref_stock_sheet_url: body?.ref_stock_sheet_url,
         session_label: body?.session_label
       });
       return NextResponse.json({ success: true, config: saved });
