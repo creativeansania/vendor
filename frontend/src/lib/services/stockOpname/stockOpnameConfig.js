@@ -102,13 +102,13 @@ export const SO_SHEETS = [
   },
   {
     key: 'LAINNYA',
-    label: 'LAINNYA (Manual)',
-    group: 'manual',
+    label: 'LAINNYA (FG Int & Ext)',
+    group: 'fg_other',
     defaultUom: 'pcs',
     showLot: false,
     allowManual: true,
-    manualOnly: true,
-    odooDomain: null
+    serverSearchOnly: true,
+    odooDomain: [['active', '=', true], ['categ_id.complete_name', 'ilike', 'FINISHED GOOD']]
   }
 ];
 

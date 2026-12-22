@@ -670,7 +670,9 @@ export default function StockOpnameInputPage() {
                   placeholder={
                     activeSheet === 'KAIN'
                       ? 'Ketik nama kain / warna / kode (misal: bsy hitam, voal basic)...'
-                      : 'Cari Nama - Variant (misal: hitam pouch, dusty pink, grade a)...'
+                      : activeSheet === 'LAINNYA'
+                        ? 'Cari Finish Good Internal / External (misal: bergo hitam, elzatta, pashmina)...'
+                        : 'Cari Nama - Variant (misal: hitam pouch, dusty pink, grade a)...'
                   }
                   style={{
                     width: '100%',
@@ -767,6 +769,7 @@ export default function StockOpnameInputPage() {
                           <div style={{ fontSize: '0.7rem', color: 'var(--text-muted)' }}>
                             {p.sku ? `SKU: ${p.sku} · ` : ''}Satuan: {p.uom}
                             {p.tracking === 'lot' ? ' · Lot/Roll' : ''}
+                            {activeSheet === 'LAINNYA' && p.category ? ` · ${p.category}` : ''}
                           </div>
                         </div>
                         {isSelected && <Check size={16} style={{ color: 'var(--status-indigo)', flexShrink: 0 }} />}
