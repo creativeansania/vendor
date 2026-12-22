@@ -6,9 +6,22 @@ import { Sun, Moon } from 'lucide-react';
 function subscribeTheme(callback) {
   window.addEventListener('theme-change', callback);
   window.addEventListener('storage', callback);
+  const mq = window.matchMedia ? window.matchMedia('(prefers-color-scheme: dark)') : null;
+  const handleMedia = (e) => {
+    try {
+      if (!localStorage.getItem('theme')) {
+        const next = e.matches ? 'dark' : 'light';
+        document.documentElement.setAttribute('data-theme', next);
+        document.documentElement.classList.toggle('dark', next === 'dark');
+        callback();
+      }
+    } catch {}
+  };
+  mq?.addEventListener?.('change', handleMedia);
   return () => {
     window.removeEventListener('theme-change', callback);
     window.removeEventListener('storage', callback);
+    mq?.removeEventListener?.('change', handleMedia);
   };
 }
 

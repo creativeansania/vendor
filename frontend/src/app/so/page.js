@@ -19,6 +19,7 @@ import {
   Warehouse,
   Package
 } from 'lucide-react';
+import ThemeToggle from '@/components/ThemeToggle';
 import {
   SO_WAREHOUSES,
   SO_SHEETS,
@@ -194,11 +195,11 @@ export default function StockOpnameInputPage() {
 
     const useManual = isManual || sheetDef.manualOnly;
     if (!useManual && !selectedProduct) {
-      setFeedback({ text: 'Pilih produk dari daftar pencarian (atau aktifkan mode Input Manual).', type: 'error' });
+      setFeedback({ text: 'Pilih produk dari daftar pencarian (atau aktifkan mode Tulis Manual).', type: 'error' });
       return;
     }
     if (useManual && !manualName.trim()) {
-      setFeedback({ text: 'Ketik Nama Produk & Variant pada kolom Input Manual.', type: 'error' });
+      setFeedback({ text: 'Ketik Nama Produk & Variant pada kolom Tulis Manual.', type: 'error' });
       return;
     }
     if (qty === '' || Number(qty) < 0 || !Number.isFinite(Number(qty))) {
@@ -240,7 +241,6 @@ export default function StockOpnameInputPage() {
         type: 'success'
       });
 
-      // Reset qty & lot for rapid next partial count
       setQty('');
       setLotName('');
       if (useManual) setManualName('');
@@ -262,7 +262,7 @@ export default function StockOpnameInputPage() {
       const json = await res.json();
       if (!res.ok || !json.success) throw new Error(json.message);
       setEditingId(null);
-      setFeedback({ text: 'Perubahan Qty tersimpan (klik Sync Ulang di halaman Rekap untuk update Google Sheets).', type: 'success' });
+      setFeedback({ text: 'Perubahan Qty tersimpan (klik Sync Semua Tab di halaman Rekap untuk update Google Sheets).', type: 'success' });
       await loadEntries();
     } catch (err) {
       setFeedback({ text: err.message, type: 'error' });
@@ -286,15 +286,15 @@ export default function StockOpnameInputPage() {
   const totalQtySheet = entries.reduce((sum, e) => sum + Number(e.qty || 0), 0);
 
   return (
-    <div style={{ minHeight: '100vh', background: '#f8fafc', color: '#0f172a', paddingBottom: '48px' }}>
+    <div style={{ minHeight: '100vh', background: 'var(--bg-canvas)', color: 'var(--text-primary)', paddingBottom: '48px' }}>
       {/* Top Navbar */}
       <header
         style={{
           position: 'sticky',
           top: 0,
           zIndex: 50,
-          background: '#ffffff',
-          borderBottom: '1px solid #e2e8f0',
+          background: 'var(--bg-card)',
+          borderBottom: '1px solid var(--border-default)',
           padding: '10px 14px'
         }}
       >
@@ -315,8 +315,9 @@ export default function StockOpnameInputPage() {
                 width: '34px',
                 height: '34px',
                 borderRadius: '10px',
-                background: '#eef2ff',
-                color: '#4f46e5',
+                background: 'var(--status-indigo-bg)',
+                color: 'var(--status-indigo)',
+                border: '1px solid var(--status-indigo-border)',
                 display: 'flex',
                 alignItems: 'center',
                 justifyContent: 'center'
@@ -325,16 +326,17 @@ export default function StockOpnameInputPage() {
               <ClipboardList size={18} />
             </div>
             <div>
-              <h1 style={{ margin: 0, fontSize: '0.98rem', fontWeight: 800, color: '#0f172a' }}>
-                Input Stock Opname (Tanpa Login)
+              <h1 style={{ margin: 0, fontSize: '0.98rem', fontWeight: 800, color: 'var(--text-primary)' }}>
+                Input Stock Opname
               </h1>
-              <div style={{ fontSize: '0.72rem', color: '#64748b' }}>
-                Input parsial multi-petugas · {sheetConnected ? 'Terhubung Google Sheets' : 'Mode Supabase (Sheets belum disambung)'}
+              <div style={{ fontSize: '0.72rem', color: 'var(--text-muted)' }}>
+                Input parsial multi-petugas · {sheetConnected ? 'Terhubung Google Sheets' : 'Tersimpan di sistem'}
               </div>
             </div>
           </div>
 
           <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
+            <ThemeToggle />
             {sheetViewUrl && (
               <a
                 href={sheetViewUrl}
@@ -344,11 +346,11 @@ export default function StockOpnameInputPage() {
                   display: 'inline-flex',
                   alignItems: 'center',
                   gap: '5px',
-                  padding: '7px 11px',
-                  borderRadius: '9px',
-                  border: '1px solid #bbf7d0',
-                  background: '#ecfdf5',
-                  color: '#047857',
+                  padding: '8px 11px',
+                  borderRadius: '10px',
+                  border: '1px solid var(--status-emerald-border)',
+                  background: 'var(--status-emerald-bg)',
+                  color: 'var(--status-emerald)',
                   fontSize: '0.76rem',
                   fontWeight: 600,
                   textDecoration: 'none'
@@ -364,8 +366,8 @@ export default function StockOpnameInputPage() {
                 display: 'inline-flex',
                 alignItems: 'center',
                 gap: '5px',
-                padding: '7px 12px',
-                borderRadius: '9px',
+                padding: '8px 12px',
+                borderRadius: '10px',
                 background: '#4f46e5',
                 color: '#ffffff',
                 fontSize: '0.76rem',
@@ -374,7 +376,7 @@ export default function StockOpnameInputPage() {
               }}
             >
               <BarChart3 size={14} />
-              <span>Rekap &amp; Sheets</span>
+              <span>Rekap</span>
             </Link>
           </div>
         </div>
@@ -384,17 +386,18 @@ export default function StockOpnameInputPage() {
         {/* 1. Identitas Petugas & Gudang */}
         <section
           style={{
-            background: '#ffffff',
-            border: '1px solid #e2e8f0',
+            background: 'var(--bg-card)',
+            border: '1px solid var(--border-default)',
             borderRadius: '14px',
             padding: '14px',
             display: 'grid',
             gridTemplateColumns: 'repeat(auto-fit, minmax(230px, 1fr))',
-            gap: '12px'
+            gap: '12px',
+            boxShadow: 'var(--shadow-subtle)'
           }}
         >
           <div>
-            <label style={{ display: 'flex', alignItems: 'center', gap: '5px', fontSize: '0.74rem', fontWeight: 700, color: '#475569', marginBottom: '6px' }}>
+            <label style={{ display: 'flex', alignItems: 'center', gap: '5px', fontSize: '0.74rem', fontWeight: 700, color: 'var(--text-secondary)', marginBottom: '6px' }}>
               <User size={13} />
               <span>Nama Petugas Penginput</span>
             </label>
@@ -407,18 +410,18 @@ export default function StockOpnameInputPage() {
                 width: '100%',
                 padding: '9px 11px',
                 borderRadius: '9px',
-                border: counterName.trim() ? '1.5px solid #c7d2fe' : '1.5px solid #fca5a5',
-                background: '#f8fafc',
+                border: counterName.trim() ? '1.5px solid var(--status-indigo-border)' : '1.5px solid var(--status-rose-border)',
+                background: 'var(--bg-input)',
                 fontSize: '0.86rem',
                 fontWeight: 600,
-                color: '#0f172a',
+                color: 'var(--text-primary)',
                 outline: 'none'
               }}
             />
           </div>
 
           <div>
-            <label style={{ display: 'flex', alignItems: 'center', gap: '5px', fontSize: '0.74rem', fontWeight: 700, color: '#475569', marginBottom: '6px' }}>
+            <label style={{ display: 'flex', alignItems: 'center', gap: '5px', fontSize: '0.74rem', fontWeight: 700, color: 'var(--text-secondary)', marginBottom: '6px' }}>
               <Warehouse size={13} />
               <span>Pilih Gudang</span>
             </label>
@@ -433,9 +436,9 @@ export default function StockOpnameInputPage() {
                     style={{
                       padding: '8px 6px',
                       borderRadius: '9px',
-                      border: active ? '1.5px solid #4f46e5' : '1px solid #e2e8f0',
-                      background: active ? '#eef2ff' : '#ffffff',
-                      color: active ? '#4338ca' : '#334155',
+                      border: active ? '1.5px solid var(--status-indigo)' : '1px solid var(--border-default)',
+                      background: active ? 'var(--status-indigo-bg)' : 'var(--bg-card-subtle)',
+                      color: active ? 'var(--status-indigo)' : 'var(--text-secondary)',
                       fontWeight: active ? 800 : 600,
                       fontSize: '0.8rem',
                       cursor: 'pointer',
@@ -444,7 +447,7 @@ export default function StockOpnameInputPage() {
                     title={w.name}
                   >
                     <div>{w.code}</div>
-                    <div style={{ fontSize: '0.64rem', fontWeight: 500, opacity: 0.78 }}>
+                    <div style={{ fontSize: '0.64rem', fontWeight: 500, opacity: 0.82 }}>
                       {w.name.replace('Gudang ', '')}
                     </div>
                   </button>
@@ -457,13 +460,14 @@ export default function StockOpnameInputPage() {
         {/* 2. Pilihan Tab / Sheet */}
         <section
           style={{
-            background: '#ffffff',
-            border: '1px solid #e2e8f0',
+            background: 'var(--bg-card)',
+            border: '1px solid var(--border-default)',
             borderRadius: '14px',
-            padding: '12px 14px'
+            padding: '12px 14px',
+            boxShadow: 'var(--shadow-subtle)'
           }}
         >
-          <div style={{ fontSize: '0.72rem', fontWeight: 700, color: '#64748b', marginBottom: '8px', textTransform: 'uppercase', letterSpacing: '0.04em' }}>
+          <div style={{ fontSize: '0.72rem', fontWeight: 700, color: 'var(--text-muted)', marginBottom: '8px', textTransform: 'uppercase', letterSpacing: '0.04em' }}>
             Pilih Sheet / Kelompok Produk (11 Tab)
           </div>
           <div style={{ display: 'flex', flexWrap: 'wrap', gap: '6px' }}>
@@ -479,18 +483,18 @@ export default function StockOpnameInputPage() {
                     padding: '6px 11px',
                     borderRadius: '999px',
                     border: active
-                      ? `1.5px solid ${isTesting ? '#d97706' : '#4f46e5'}`
-                      : '1px solid #e2e8f0',
+                      ? `1.5px solid ${isTesting ? 'var(--status-amber)' : 'var(--status-indigo)'}`
+                      : '1px solid var(--border-default)',
                     background: active
                       ? isTesting
-                        ? '#fffbeb'
-                        : '#eef2ff'
-                      : '#f8fafc',
+                        ? 'var(--status-amber-bg)'
+                        : 'var(--status-indigo-bg)'
+                      : 'var(--bg-card-subtle)',
                     color: active
                       ? isTesting
-                        ? '#b45309'
-                        : '#4338ca'
-                      : '#334155',
+                        ? 'var(--status-amber)'
+                        : 'var(--status-indigo)'
+                      : 'var(--text-secondary)',
                     fontSize: '0.76rem',
                     fontWeight: active ? 700 : 500,
                     cursor: 'pointer'
@@ -514,9 +518,9 @@ export default function StockOpnameInputPage() {
               display: 'flex',
               alignItems: 'center',
               gap: '8px',
-              background: feedback.type === 'success' ? '#ecfdf5' : '#fef2f2',
-              border: `1px solid ${feedback.type === 'success' ? '#a7f3d0' : '#fecaca'}`,
-              color: feedback.type === 'success' ? '#047857' : '#b91c1c'
+              background: feedback.type === 'success' ? 'var(--status-emerald-bg)' : 'var(--status-rose-bg)',
+              border: `1px solid ${feedback.type === 'success' ? 'var(--status-emerald-border)' : 'var(--status-rose-border)'}`,
+              color: feedback.type === 'success' ? 'var(--status-emerald)' : 'var(--status-rose)'
             }}
           >
             {feedback.type === 'success' ? <CheckCircle2 size={16} /> : <AlertTriangle size={16} />}
@@ -528,23 +532,24 @@ export default function StockOpnameInputPage() {
         <form
           onSubmit={handleSubmit}
           style={{
-            background: '#ffffff',
-            border: '1px solid #e2e8f0',
+            background: 'var(--bg-card)',
+            border: '1px solid var(--border-default)',
             borderRadius: '14px',
             padding: '16px',
             display: 'flex',
             flexDirection: 'column',
-            gap: '12px'
+            gap: '12px',
+            boxShadow: 'var(--shadow-subtle)'
           }}
         >
           <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: '8px' }}>
-            <div style={{ display: 'flex', alignItems: 'center', gap: '6px', fontSize: '0.88rem', fontWeight: 800, color: '#0f172a' }}>
-              <Package size={16} color="#4f46e5" />
+            <div style={{ display: 'flex', alignItems: 'center', gap: '6px', fontSize: '0.88rem', fontWeight: 800, color: 'var(--text-primary)' }}>
+              <Package size={16} style={{ color: 'var(--status-indigo)' }} />
               <span>Input Sheet: {sheetDef.label} ({warehouseCode})</span>
             </div>
 
             {!sheetDef.manualOnly && (
-              <div style={{ display: 'inline-flex', padding: '3px', borderRadius: '9px', background: '#f1f5f9' }}>
+              <div style={{ display: 'inline-flex', padding: '3px', borderRadius: '9px', background: 'var(--bg-card-subtle)', border: '1px solid var(--border-subtle)' }}>
                 <button
                   type="button"
                   onClick={() => setIsManual(false)}
@@ -555,9 +560,9 @@ export default function StockOpnameInputPage() {
                     fontSize: '0.74rem',
                     fontWeight: 600,
                     cursor: 'pointer',
-                    background: !isManual ? '#ffffff' : 'transparent',
-                    color: !isManual ? '#0f172a' : '#64748b',
-                    boxShadow: !isManual ? '0 1px 2px rgba(0,0,0,0.08)' : 'none'
+                    background: !isManual ? 'var(--bg-card)' : 'transparent',
+                    color: !isManual ? 'var(--text-primary)' : 'var(--text-muted)',
+                    boxShadow: !isManual ? 'var(--shadow-subtle)' : 'none'
                   }}
                 >
                   Cari Produk Odoo
@@ -575,9 +580,9 @@ export default function StockOpnameInputPage() {
                     fontSize: '0.74rem',
                     fontWeight: 600,
                     cursor: 'pointer',
-                    background: isManual ? '#ffffff' : 'transparent',
-                    color: isManual ? '#b45309' : '#64748b',
-                    boxShadow: isManual ? '0 1px 2px rgba(0,0,0,0.08)' : 'none'
+                    background: isManual ? 'var(--bg-card)' : 'transparent',
+                    color: isManual ? 'var(--status-amber)' : 'var(--text-muted)',
+                    boxShadow: isManual ? 'var(--shadow-subtle)' : 'none'
                   }}
                 >
                   Tulis Manual
@@ -589,7 +594,7 @@ export default function StockOpnameInputPage() {
           {!isManual && !sheetDef.manualOnly ? (
             <div style={{ display: 'flex', flexDirection: 'column', gap: '8px' }}>
               <div style={{ position: 'relative' }}>
-                <Search size={15} style={{ position: 'absolute', left: '11px', top: '50%', transform: 'translateY(-50%)', color: '#94a3b8' }} />
+                <Search size={15} style={{ position: 'absolute', left: '11px', top: '50%', transform: 'translateY(-50%)', color: 'var(--text-muted)' }} />
                 <input
                   type="text"
                   value={searchQuery}
@@ -603,10 +608,10 @@ export default function StockOpnameInputPage() {
                     width: '100%',
                     padding: '9px 12px 9px 34px',
                     borderRadius: '9px',
-                    border: '1px solid #cbd5e1',
-                    background: '#f8fafc',
+                    border: '1px solid var(--border-strong)',
+                    background: 'var(--bg-input)',
                     fontSize: '0.84rem',
-                    color: '#0f172a',
+                    color: 'var(--text-primary)',
                     outline: 'none'
                   }}
                 />
@@ -617,8 +622,8 @@ export default function StockOpnameInputPage() {
                   style={{
                     padding: '10px 12px',
                     borderRadius: '10px',
-                    background: '#eef2ff',
-                    border: '1.5px solid #818cf8',
+                    background: 'var(--status-indigo-bg)',
+                    border: '1.5px solid var(--status-indigo-border)',
                     display: 'flex',
                     alignItems: 'center',
                     justifyContent: 'space-between',
@@ -626,17 +631,17 @@ export default function StockOpnameInputPage() {
                   }}
                 >
                   <div>
-                    <div style={{ fontSize: '0.7rem', fontWeight: 700, color: '#4338ca' }}>
+                    <div style={{ fontSize: '0.7rem', fontWeight: 700, color: 'var(--status-indigo)' }}>
                       PRODUK TERPILIH {selectedProduct.sku ? `· SKU ${selectedProduct.sku}` : ''}
                     </div>
-                    <div style={{ fontSize: '0.84rem', fontWeight: 700, color: '#0f172a' }}>
+                    <div style={{ fontSize: '0.84rem', fontWeight: 700, color: 'var(--text-primary)' }}>
                       {selectedProduct.display_name}
                     </div>
                   </div>
                   <button
                     type="button"
                     onClick={() => setSelectedProduct(null)}
-                    style={{ background: 'transparent', border: 'none', color: '#4338ca', cursor: 'pointer', padding: '4px' }}
+                    style={{ background: 'transparent', border: 'none', color: 'var(--status-indigo)', cursor: 'pointer', padding: '4px' }}
                     title="Ganti produk"
                   >
                     <X size={16} />
@@ -649,17 +654,17 @@ export default function StockOpnameInputPage() {
                 style={{
                   maxHeight: '195px',
                   overflowY: 'auto',
-                  border: '1px solid #e2e8f0',
+                  border: '1px solid var(--border-default)',
                   borderRadius: '10px',
-                  background: '#ffffff'
+                  background: 'var(--bg-input)'
                 }}
               >
                 {loadingProducts ? (
-                  <div style={{ padding: '16px', textAlign: 'center', fontSize: '0.78rem', color: '#64748b' }}>
+                  <div style={{ padding: '16px', textAlign: 'center', fontSize: '0.78rem', color: 'var(--text-muted)' }}>
                     Mencari produk di Odoo...
                   </div>
                 ) : products.length === 0 ? (
-                  <div style={{ padding: '16px', textAlign: 'center', fontSize: '0.78rem', color: '#64748b' }}>
+                  <div style={{ padding: '16px', textAlign: 'center', fontSize: '0.78rem', color: 'var(--text-muted)' }}>
                     Tidak ada produk cocok. Coba kata kunci lain atau klik <strong>Tulis Manual</strong>.
                   </div>
                 ) : (
@@ -678,8 +683,8 @@ export default function StockOpnameInputPage() {
                           textAlign: 'left',
                           padding: '9px 12px',
                           border: 'none',
-                          borderBottom: '1px solid #f1f5f9',
-                          background: isSelected ? '#eef2ff' : 'transparent',
+                          borderBottom: '1px solid var(--border-subtle)',
+                          background: isSelected ? 'var(--status-indigo-bg)' : 'transparent',
                           cursor: 'pointer',
                           display: 'flex',
                           alignItems: 'center',
@@ -688,15 +693,15 @@ export default function StockOpnameInputPage() {
                         }}
                       >
                         <div style={{ minWidth: 0 }}>
-                          <div style={{ fontSize: '0.8rem', fontWeight: isSelected ? 700 : 600, color: '#0f172a' }}>
+                          <div style={{ fontSize: '0.8rem', fontWeight: isSelected ? 700 : 600, color: 'var(--text-primary)' }}>
                             {p.display_name}
                           </div>
-                          <div style={{ fontSize: '0.7rem', color: '#64748b' }}>
+                          <div style={{ fontSize: '0.7rem', color: 'var(--text-muted)' }}>
                             {p.sku ? `SKU: ${p.sku} · ` : ''}Satuan: {p.uom}
                             {p.tracking === 'lot' ? ' · Lot/Roll' : ''}
                           </div>
                         </div>
-                        {isSelected && <Check size={16} color="#4f46e5" style={{ flexShrink: 0 }} />}
+                        {isSelected && <Check size={16} style={{ color: 'var(--status-indigo)', flexShrink: 0 }} />}
                       </button>
                     );
                   })
@@ -706,7 +711,7 @@ export default function StockOpnameInputPage() {
           ) : (
             <div style={{ display: 'grid', gridTemplateColumns: '2fr 1fr', gap: '10px' }}>
               <div>
-                <label style={{ display: 'block', fontSize: '0.74rem', fontWeight: 700, color: '#475569', marginBottom: '4px' }}>
+                <label style={{ display: 'block', fontSize: '0.74rem', fontWeight: 700, color: 'var(--text-secondary)', marginBottom: '4px' }}>
                   Nama Produk &amp; Variant (Tulis Manual)
                 </label>
                 <input
@@ -718,15 +723,15 @@ export default function StockOpnameInputPage() {
                     width: '100%',
                     padding: '9px 11px',
                     borderRadius: '9px',
-                    border: '1px solid #cbd5e1',
-                    background: '#fffbeb',
+                    border: '1px solid var(--status-amber-border)',
+                    background: 'var(--status-amber-bg)',
                     fontSize: '0.84rem',
-                    color: '#0f172a'
+                    color: 'var(--text-primary)'
                   }}
                 />
               </div>
               <div>
-                <label style={{ display: 'block', fontSize: '0.74rem', fontWeight: 700, color: '#475569', marginBottom: '4px' }}>
+                <label style={{ display: 'block', fontSize: '0.74rem', fontWeight: 700, color: 'var(--text-secondary)', marginBottom: '4px' }}>
                   Satuan
                 </label>
                 <select
@@ -736,10 +741,10 @@ export default function StockOpnameInputPage() {
                     width: '100%',
                     padding: '9px 10px',
                     borderRadius: '9px',
-                    border: '1px solid #cbd5e1',
-                    background: '#ffffff',
+                    border: '1px solid var(--border-strong)',
+                    background: 'var(--bg-input)',
                     fontSize: '0.84rem',
-                    color: '#0f172a'
+                    color: 'var(--text-primary)'
                   }}
                 >
                   <option value="pcs">pcs</option>
@@ -755,7 +760,7 @@ export default function StockOpnameInputPage() {
           {/* Qty + Lot + Area Note */}
           <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(150px, 1fr))', gap: '10px' }}>
             <div>
-              <label style={{ display: 'block', fontSize: '0.74rem', fontWeight: 700, color: '#475569', marginBottom: '4px' }}>
+              <label style={{ display: 'block', fontSize: '0.74rem', fontWeight: 700, color: 'var(--text-secondary)', marginBottom: '4px' }}>
                 Qty Hitung ({isManual || sheetDef.manualOnly ? manualUom : selectedProduct?.uom || sheetDef.defaultUom})
               </label>
               <input
@@ -771,11 +776,11 @@ export default function StockOpnameInputPage() {
                   width: '100%',
                   padding: '10px 12px',
                   borderRadius: '9px',
-                  border: '1.5px solid #4f46e5',
-                  background: '#ffffff',
+                  border: '1.5px solid var(--status-indigo)',
+                  background: 'var(--bg-input)',
                   fontSize: '1.05rem',
                   fontWeight: 800,
-                  color: '#0f172a',
+                  color: 'var(--text-primary)',
                   outline: 'none'
                 }}
               />
@@ -783,7 +788,7 @@ export default function StockOpnameInputPage() {
 
             {(sheetDef.showLot || selectedProduct?.tracking === 'lot') && (
               <div>
-                <label style={{ display: 'block', fontSize: '0.74rem', fontWeight: 700, color: '#475569', marginBottom: '4px' }}>
+                <label style={{ display: 'block', fontSize: '0.74rem', fontWeight: 700, color: 'var(--text-secondary)', marginBottom: '4px' }}>
                   No. Lot / Roll (Opsional)
                 </label>
                 <input
@@ -795,17 +800,17 @@ export default function StockOpnameInputPage() {
                     width: '100%',
                     padding: '10px 11px',
                     borderRadius: '9px',
-                    border: '1px solid #cbd5e1',
-                    background: '#f8fafc',
+                    border: '1px solid var(--border-strong)',
+                    background: 'var(--bg-input)',
                     fontSize: '0.84rem',
-                    color: '#0f172a'
+                    color: 'var(--text-primary)'
                   }}
                 />
               </div>
             )}
 
             <div>
-              <label style={{ display: 'block', fontSize: '0.74rem', fontWeight: 700, color: '#475569', marginBottom: '4px' }}>
+              <label style={{ display: 'block', fontSize: '0.74rem', fontWeight: 700, color: 'var(--text-secondary)', marginBottom: '4px' }}>
                 Area / Rak / Catatan (Opsional)
               </label>
               <input
@@ -817,10 +822,10 @@ export default function StockOpnameInputPage() {
                   width: '100%',
                   padding: '10px 11px',
                   borderRadius: '9px',
-                  border: '1px solid #cbd5e1',
-                  background: '#f8fafc',
+                  border: '1px solid var(--border-strong)',
+                  background: 'var(--bg-input)',
                   fontSize: '0.84rem',
-                  color: '#0f172a'
+                  color: 'var(--text-primary)'
                 }}
               />
             </div>
@@ -854,16 +859,17 @@ export default function StockOpnameInputPage() {
         {/* 4. Riwayat Input Terbaru */}
         <section
           style={{
-            background: '#ffffff',
-            border: '1px solid #e2e8f0',
+            background: 'var(--bg-card)',
+            border: '1px solid var(--border-default)',
             borderRadius: '14px',
-            overflow: 'hidden'
+            overflow: 'hidden',
+            boxShadow: 'var(--shadow-subtle)'
           }}
         >
           <div
             style={{
               padding: '12px 14px',
-              borderBottom: '1px solid #e2e8f0',
+              borderBottom: '1px solid var(--border-default)',
               display: 'flex',
               alignItems: 'center',
               justifyContent: 'space-between',
@@ -872,16 +878,16 @@ export default function StockOpnameInputPage() {
             }}
           >
             <div>
-              <div style={{ fontSize: '0.86rem', fontWeight: 800, color: '#0f172a' }}>
+              <div style={{ fontSize: '0.86rem', fontWeight: 800, color: 'var(--text-primary)' }}>
                 Riwayat Input — {activeSheet} ({warehouseCode})
               </div>
-              <div style={{ fontSize: '0.73rem', color: '#64748b' }}>
+              <div style={{ fontSize: '0.73rem', color: 'var(--text-muted)' }}>
                 {entries.length} baris input · Total sementara: <strong>{formatNum(totalQtySheet)}</strong>
               </div>
             </div>
 
             <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
-              <label style={{ display: 'inline-flex', alignItems: 'center', gap: '5px', fontSize: '0.75rem', color: '#475569', cursor: 'pointer' }}>
+              <label style={{ display: 'inline-flex', alignItems: 'center', gap: '5px', fontSize: '0.75rem', color: 'var(--text-secondary)', cursor: 'pointer' }}>
                 <input
                   type="checkbox"
                   checked={onlyMine}
@@ -899,11 +905,11 @@ export default function StockOpnameInputPage() {
                   gap: '5px',
                   padding: '5px 10px',
                   borderRadius: '8px',
-                  border: '1px solid #e2e8f0',
-                  background: '#ffffff',
+                  border: '1px solid var(--border-default)',
+                  background: 'var(--bg-card-subtle)',
                   fontSize: '0.74rem',
                   fontWeight: 600,
-                  color: '#334155',
+                  color: 'var(--text-secondary)',
                   cursor: 'pointer'
                 }}
               >
@@ -914,7 +920,7 @@ export default function StockOpnameInputPage() {
           </div>
 
           {entries.length === 0 ? (
-            <div style={{ padding: '28px 14px', textAlign: 'center', fontSize: '0.8rem', color: '#94a3b8' }}>
+            <div style={{ padding: '28px 14px', textAlign: 'center', fontSize: '0.8rem', color: 'var(--text-muted)' }}>
               Belum ada input untuk sheet <strong>{activeSheet}</strong> di gudang <strong>{warehouseCode}</strong>.
             </div>
           ) : (
@@ -926,7 +932,7 @@ export default function StockOpnameInputPage() {
                     key={e.id}
                     style={{
                       padding: '10px 14px',
-                      borderBottom: '1px solid #f1f5f9',
+                      borderBottom: '1px solid var(--border-subtle)',
                       display: 'flex',
                       alignItems: 'center',
                       justifyContent: 'space-between',
@@ -936,16 +942,16 @@ export default function StockOpnameInputPage() {
                   >
                     <div style={{ flex: 1, minWidth: '200px' }}>
                       <div style={{ display: 'flex', alignItems: 'center', gap: '6px', flexWrap: 'wrap' }}>
-                        <span style={{ fontSize: '0.8rem', fontWeight: 700, color: '#0f172a' }}>
+                        <span style={{ fontSize: '0.8rem', fontWeight: 700, color: 'var(--text-primary)' }}>
                           {e.product_name}
                         </span>
                         {e.is_manual && (
-                          <span style={{ fontSize: '0.64rem', fontWeight: 700, padding: '1px 6px', borderRadius: '999px', background: '#fef3c7', color: '#b45309' }}>
+                          <span style={{ fontSize: '0.64rem', fontWeight: 700, padding: '1px 6px', borderRadius: '999px', background: 'var(--status-amber-bg)', color: 'var(--status-amber)', border: '1px solid var(--status-amber-border)' }}>
                             MANUAL
                           </span>
                         )}
                       </div>
-                      <div style={{ fontSize: '0.72rem', color: '#64748b', marginTop: '2px' }}>
+                      <div style={{ fontSize: '0.72rem', color: 'var(--text-muted)', marginTop: '2px' }}>
                         Oleh <strong>{e.counter_name}</strong> · {formatTimeWib(e.created_at)}
                         {e.lot_name ? ` · Lot: ${e.lot_name}` : ''}
                         {e.area_note ? ` · ${e.area_note}` : ''}
@@ -959,14 +965,14 @@ export default function StockOpnameInputPage() {
                           step="any"
                           value={editQty}
                           onChange={(ev) => setEditQty(ev.target.value)}
-                          style={{ width: '82px', padding: '5px 7px', borderRadius: '6px', border: '1px solid #4f46e5', fontSize: '0.82rem', fontWeight: 700 }}
+                          style={{ width: '82px', padding: '5px 7px', borderRadius: '6px', border: '1px solid var(--status-indigo)', background: 'var(--bg-input)', color: 'var(--text-primary)', fontSize: '0.82rem', fontWeight: 700 }}
                         />
                         <input
                           type="text"
                           value={editNote}
                           onChange={(ev) => setEditNote(ev.target.value)}
                           placeholder="Catatan"
-                          style={{ width: '110px', padding: '5px 7px', borderRadius: '6px', border: '1px solid #cbd5e1', fontSize: '0.76rem' }}
+                          style={{ width: '110px', padding: '5px 7px', borderRadius: '6px', border: '1px solid var(--border-strong)', background: 'var(--bg-input)', color: 'var(--text-primary)', fontSize: '0.76rem' }}
                         />
                         <button
                           type="button"
@@ -978,7 +984,7 @@ export default function StockOpnameInputPage() {
                         <button
                           type="button"
                           onClick={() => setEditingId(null)}
-                          style={{ padding: '5px 8px', borderRadius: '6px', border: '1px solid #e2e8f0', background: '#fff', color: '#64748b', cursor: 'pointer' }}
+                          style={{ padding: '5px 8px', borderRadius: '6px', border: '1px solid var(--border-default)', background: 'var(--bg-card-subtle)', color: 'var(--text-muted)', cursor: 'pointer' }}
                         >
                           <X size={14} />
                         </button>
@@ -986,11 +992,11 @@ export default function StockOpnameInputPage() {
                     ) : (
                       <div style={{ display: 'flex', alignItems: 'center', gap: '10px' }}>
                         <div style={{ textAlign: 'right' }}>
-                          <div style={{ fontSize: '0.94rem', fontWeight: 800, color: '#0f172a', fontVariantNumeric: 'tabular-nums' }}>
-                            {formatNum(e.qty)} <span style={{ fontSize: '0.72rem', fontWeight: 600, color: '#64748b' }}>{e.uom}</span>
+                          <div style={{ fontSize: '0.94rem', fontWeight: 800, color: 'var(--text-primary)', fontVariantNumeric: 'tabular-nums' }}>
+                            {formatNum(e.qty)} <span style={{ fontSize: '0.72rem', fontWeight: 600, color: 'var(--text-muted)' }}>{e.uom}</span>
                           </div>
                           {e.sheet_synced && (
-                            <div style={{ fontSize: '0.64rem', color: '#059669', fontWeight: 600 }}>
+                            <div style={{ fontSize: '0.64rem', color: 'var(--status-emerald)', fontWeight: 600 }}>
                               ✓ Sheets
                             </div>
                           )}
@@ -1002,7 +1008,7 @@ export default function StockOpnameInputPage() {
                             setEditQty(String(e.qty));
                             setEditNote(e.area_note || '');
                           }}
-                          style={{ padding: '5px', borderRadius: '7px', border: '1px solid #e2e8f0', background: '#fff', color: '#475569', cursor: 'pointer' }}
+                          style={{ padding: '5px', borderRadius: '7px', border: '1px solid var(--border-default)', background: 'var(--bg-card-subtle)', color: 'var(--text-secondary)', cursor: 'pointer' }}
                           title="Edit Qty"
                         >
                           <Edit3 size={13} />
@@ -1010,7 +1016,7 @@ export default function StockOpnameInputPage() {
                         <button
                           type="button"
                           onClick={() => handleDeleteEntry(e)}
-                          style={{ padding: '5px', borderRadius: '7px', border: '1px solid #fee2e2', background: '#fff', color: '#dc2626', cursor: 'pointer' }}
+                          style={{ padding: '5px', borderRadius: '7px', border: '1px solid var(--status-rose-border)', background: 'var(--status-rose-bg)', color: 'var(--status-rose)', cursor: 'pointer' }}
                           title="Hapus"
                         >
                           <Trash2 size={13} />

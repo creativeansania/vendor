@@ -66,7 +66,9 @@ export async function GET(req) {
       summary_by_sheet: summaryBySheet,
       recaps: enrichedRecaps,
       entries: entries.slice(0, 200),
-      config
+      sheet_connected: Boolean(config.google_sheet_webhook_url),
+      google_sheet_view_url: config.google_sheet_view_url || '',
+      session_label: config.session_label || 'Stock Opname 2026'
     });
   } catch (err) {
     console.error('[API /api/stock-opname/recap GET] Error:', err);

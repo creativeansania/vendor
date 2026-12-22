@@ -7,19 +7,16 @@ import {
   FileSpreadsheet,
   Download,
   RefreshCw,
-  Copy,
-  Check,
   UploadCloud,
   CheckCircle2,
   AlertTriangle,
   FlaskConical,
-  ChevronDown,
-  ChevronRight
+  ExternalLink
 } from 'lucide-react';
+import ThemeToggle from '@/components/ThemeToggle';
 import {
   SO_WAREHOUSES,
-  SO_SHEETS,
-  GOOGLE_APPS_SCRIPT_TEMPLATE
+  SO_SHEETS
 } from '@/lib/services/stockOpname/stockOpnameConfig';
 
 function formatNum(val) {
@@ -44,13 +41,10 @@ export default function StockOpnameRecapPage() {
   const [totalEntries, setTotalEntries] = useState(0);
   const [loading, setLoading] = useState(true);
 
-  // Google Sheets Bridge Config
-  const [webhookUrl, setWebhookUrl] = useState('');
-  const [viewUrl, setViewUrl] = useState('');
-  const [savingConfig, setSavingConfig] = useState(false);
+  // Google Sheets sync status (URL stored securely on server)
+  const [sheetConnected, setSheetConnected] = useState(false);
+  const [sheetViewUrl, setSheetViewUrl] = useState('');
   const [syncingSheet, setSyncingSheet] = useState(false);
-  const [showScript, setShowScript] = useState(false);
-  const [copiedScript, setCopiedScript] = useState(false);
 
   // Odoo Sandbox Push (TESTING ONLY)
   const [testWarehouse, setTestWarehouse] = useState('WHGB');
@@ -75,10 +69,8 @@ export default function StockOpnameRecapPage() {
       setRecaps(json.recaps || []);
       setSummaryBySheet(json.summary_by_sheet || {});
       setTotalEntries(json.total_entries || 0);
-      if (json.config) {
-        setWebhookUrl(json.config.google_sheet_webhook_url || '');
-        setViewUrl(json.config.google_sheet_view_url || '');
-      }
+      setSheetConnected(Boolean(json.sheet_connected));
+      setSheetViewUrl(json.google_sheet_view_url || '');
     } catch (err) {
       setFeedback({ text: err.message, type: 'error' });
     } finally {
@@ -90,50 +82,19 @@ export default function StockOpnameRecapPage() {
     loadRecap();
   }, [loadRecap]);
 
-  const handleSaveConfig = async (e) => {
-    e.preventDefault();
-    setSavingConfig(true);
-    setFeedback({ text: '', type: '' });
-    try {
-      const res = await fetch('/api/stock-opname/recap', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          action: 'save_config',
-          google_sheet_webhook_url: webhookUrl.trim(),
-          google_sheet_view_url: viewUrl.trim()
-        })
-      });
-      const json = await res.json();
-      if (!res.ok || !json.success) throw new Error(json.message);
-      setFeedback({ text: 'URL Google Spreadsheet berhasil disimpan! Setiap input baru otomatis masuk ke tab masing-masing.', type: 'success' });
-    } catch (err) {
-      setFeedback({ text: err.message, type: 'error' });
-    } finally {
-      setSavingConfig(false);
-    }
-  };
-
   const handleFullSyncSheet = async () => {
-    if (!webhookUrl.trim()) {
-      setFeedback({ text: 'Isi dan simpan URL Web App Google Apps Script terlebih dahulu.', type: 'error' });
-      return;
-    }
     setSyncingSheet(true);
     setFeedback({ text: '', type: '' });
     try {
       const res = await fetch('/api/stock-opname/recap', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          action: 'full_sync_sheet',
-          google_sheet_webhook_url: webhookUrl.trim()
-        })
+        body: JSON.stringify({ action: 'full_sync_sheet' })
       });
       const json = await res.json();
       if (!res.ok || !json.success) throw new Error(json.message);
       setFeedback({
-        text: `Berhasil sinkronisasi penuh ke Google Sheets: ${json.synced_entries} baris log & ${json.synced_recaps} baris REKAP across ${json.sheets?.length || 11} tab!`,
+        text: `Sinkronisasi Google Sheets selesai: ${json.synced_entries} baris log & ${json.synced_recaps} baris REKAP pada ${json.sheets?.length || 11} tab.`,
         type: 'success'
       });
     } catch (err) {
@@ -141,14 +102,6 @@ export default function StockOpnameRecapPage() {
     } finally {
       setSyncingSheet(false);
     }
-  };
-
-  const handleCopyScript = async () => {
-    try {
-      await navigator.clipboard.writeText(GOOGLE_APPS_SCRIPT_TEMPLATE);
-      setCopiedScript(true);
-      setTimeout(() => setCopiedScript(false), 2000);
-    } catch {}
   };
 
   const handleExportCsv = () => {
@@ -228,8 +181,8 @@ export default function StockOpnameRecapPage() {
   };
 
   return (
-    <div style={{ minHeight: '100vh', background: '#f8fafc', color: '#0f172a', paddingBottom: '48px' }}>
-      <header style={{ position: 'sticky', top: 0, zIndex: 50, background: '#ffffff', borderBottom: '1px solid #e2e8f0', padding: '10px 16px' }}>
+    <div style={{ minHeight: '100vh', background: 'var(--bg-canvas)', color: 'var(--text-primary)', paddingBottom: '48px' }}>
+      <header style={{ position: 'sticky', top: 0, zIndex: 50, background: 'var(--bg-card)', borderBottom: '1px solid var(--border-default)', padding: '10px 16px' }}>
         <div style={{ maxWidth: '1160px', margin: '0 auto', display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '10px', flexWrap: 'wrap' }}>
           <div style={{ display: 'flex', alignItems: 'center', gap: '10px' }}>
             <Link
@@ -238,11 +191,11 @@ export default function StockOpnameRecapPage() {
                 display: 'inline-flex',
                 alignItems: 'center',
                 gap: '5px',
-                padding: '7px 11px',
-                borderRadius: '9px',
-                border: '1px solid #e2e8f0',
-                background: '#ffffff',
-                color: '#334155',
+                padding: '8px 11px',
+                borderRadius: '10px',
+                border: '1px solid var(--border-default)',
+                background: 'var(--bg-card-subtle)',
+                color: 'var(--text-secondary)',
                 fontSize: '0.78rem',
                 fontWeight: 600,
                 textDecoration: 'none'
@@ -252,16 +205,64 @@ export default function StockOpnameRecapPage() {
               <span>Input SO</span>
             </Link>
             <div>
-              <h1 style={{ margin: 0, fontSize: '1rem', fontWeight: 800 }}>
-                Rekap Stock Opname &amp; Koneksi Google Sheets
+              <h1 style={{ margin: 0, fontSize: '1rem', fontWeight: 800, color: 'var(--text-primary)' }}>
+                Rekap Stock Opname
               </h1>
-              <div style={{ fontSize: '0.73rem', color: '#64748b' }}>
+              <div style={{ fontSize: '0.73rem', color: 'var(--text-muted)' }}>
                 {totalEntries} total input parsial · {recaps.length} item unik terakumulasi
               </div>
             </div>
           </div>
 
-          <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
+          <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
+            <ThemeToggle />
+            {sheetViewUrl && (
+              <a
+                href={sheetViewUrl}
+                target="_blank"
+                rel="noopener noreferrer"
+                style={{
+                  display: 'inline-flex',
+                  alignItems: 'center',
+                  gap: '5px',
+                  padding: '8px 12px',
+                  borderRadius: '10px',
+                  border: '1px solid var(--status-emerald-border)',
+                  background: 'var(--status-emerald-bg)',
+                  color: 'var(--status-emerald)',
+                  fontSize: '0.78rem',
+                  fontWeight: 600,
+                  textDecoration: 'none'
+                }}
+              >
+                <ExternalLink size={14} />
+                <span>Buka Sheets</span>
+              </a>
+            )}
+            {sheetConnected && (
+              <button
+                type="button"
+                onClick={handleFullSyncSheet}
+                disabled={syncingSheet}
+                style={{
+                  display: 'inline-flex',
+                  alignItems: 'center',
+                  gap: '6px',
+                  padding: '8px 12px',
+                  borderRadius: '10px',
+                  border: 'none',
+                  background: '#059669',
+                  color: '#ffffff',
+                  fontSize: '0.78rem',
+                  fontWeight: 700,
+                  cursor: syncingSheet ? 'not-allowed' : 'pointer',
+                  opacity: syncingSheet ? 0.65 : 1
+                }}
+              >
+                <UploadCloud size={14} />
+                <span>{syncingSheet ? 'Syncing...' : 'Sync Semua Tab ke Sheets'}</span>
+              </button>
+            )}
             <button
               type="button"
               onClick={handleExportCsv}
@@ -270,14 +271,15 @@ export default function StockOpnameRecapPage() {
                 display: 'inline-flex',
                 alignItems: 'center',
                 gap: '5px',
-                padding: '7px 12px',
-                borderRadius: '9px',
-                border: '1px solid #e2e8f0',
-                background: '#ffffff',
-                color: '#334155',
+                padding: '8px 12px',
+                borderRadius: '10px',
+                border: '1px solid var(--border-default)',
+                background: 'var(--bg-card-subtle)',
+                color: 'var(--text-secondary)',
                 fontSize: '0.78rem',
                 fontWeight: 600,
-                cursor: 'pointer'
+                cursor: recaps.length === 0 ? 'not-allowed' : 'pointer',
+                opacity: recaps.length === 0 ? 0.55 : 1
               }}
             >
               <Download size={14} />
@@ -291,8 +293,8 @@ export default function StockOpnameRecapPage() {
                 display: 'inline-flex',
                 alignItems: 'center',
                 gap: '5px',
-                padding: '7px 12px',
-                borderRadius: '9px',
+                padding: '8px 12px',
+                borderRadius: '10px',
                 border: 'none',
                 background: '#4f46e5',
                 color: '#ffffff',
@@ -319,9 +321,9 @@ export default function StockOpnameRecapPage() {
               display: 'flex',
               alignItems: 'center',
               gap: '8px',
-              background: feedback.type === 'success' ? '#ecfdf5' : '#fef2f2',
-              border: `1px solid ${feedback.type === 'success' ? '#a7f3d0' : '#fecaca'}`,
-              color: feedback.type === 'success' ? '#047857' : '#b91c1c'
+              background: feedback.type === 'success' ? 'var(--status-emerald-bg)' : 'var(--status-rose-bg)',
+              border: `1px solid ${feedback.type === 'success' ? 'var(--status-emerald-border)' : 'var(--status-rose-border)'}`,
+              color: feedback.type === 'success' ? 'var(--status-emerald)' : 'var(--status-rose)'
             }}
           >
             {feedback.type === 'success' ? <CheckCircle2 size={16} /> : <AlertTriangle size={16} />}
@@ -329,149 +331,67 @@ export default function StockOpnameRecapPage() {
           </div>
         )}
 
-        {/* 1. Panel Koneksi Google Spreadsheet */}
-        <section style={{ background: '#ffffff', border: '1px solid #e2e8f0', borderRadius: '14px', padding: '16px', display: 'flex', flexDirection: 'column', gap: '12px' }}>
-          <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: '8px' }}>
-            <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
-              <FileSpreadsheet size={18} color="#059669" />
-              <div>
-                <div style={{ fontSize: '0.9rem', fontWeight: 800 }}>Sambungkan ke Google Spreadsheet (11 Tab + Tab REKAP)</div>
-                <div style={{ fontSize: '0.74rem', color: '#64748b' }}>
-                  Otomatis menulis ke tab TESTING, KAIN, GREIGE, 7 FG Internal Ansania, LAINNYA, dan REKAP.
-                </div>
-              </div>
-            </div>
-            <button
-              type="button"
-              onClick={() => setShowScript((v) => !v)}
+        {/* Status Koneksi Google Spreadsheet (Ringkas, tanpa menampilkan script/URL teknis) */}
+        <section
+          style={{
+            background: 'var(--bg-card)',
+            border: '1px solid var(--border-default)',
+            borderRadius: '14px',
+            padding: '12px 16px',
+            display: 'flex',
+            alignItems: 'center',
+            justifyContent: 'space-between',
+            flexWrap: 'wrap',
+            gap: '10px',
+            boxShadow: 'var(--shadow-subtle)'
+          }}
+        >
+          <div style={{ display: 'flex', alignItems: 'center', gap: '10px' }}>
+            <div
               style={{
-                display: 'inline-flex',
+                width: '34px',
+                height: '34px',
+                borderRadius: '10px',
+                background: 'var(--status-emerald-bg)',
+                border: '1px solid var(--status-emerald-border)',
+                color: 'var(--status-emerald)',
+                display: 'flex',
                 alignItems: 'center',
-                gap: '5px',
-                padding: '6px 11px',
-                borderRadius: '8px',
-                border: '1px solid #cbd5e1',
-                background: '#f8fafc',
-                fontSize: '0.75rem',
-                fontWeight: 600,
-                color: '#334155',
-                cursor: 'pointer'
+                justifyContent: 'center'
               }}
             >
-              {showScript ? <ChevronDown size={14} /> : <ChevronRight size={14} />}
-              <span>Lihat Kode Google Apps Script</span>
-            </button>
-          </div>
-
-          {showScript && (
-            <div style={{ background: '#0f172a', color: '#e2e8f0', borderRadius: '10px', padding: '12px', fontSize: '0.74rem' }}>
-              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '8px' }}>
-                <span style={{ color: '#94a3b8' }}>
-                  Extensions → Apps Script → Paste → Deploy (Web App, Who has access: Anyone)
-                </span>
-                <button
-                  type="button"
-                  onClick={handleCopyScript}
-                  style={{
-                    display: 'inline-flex',
-                    alignItems: 'center',
-                    gap: '5px',
-                    padding: '4px 10px',
-                    borderRadius: '6px',
-                    border: '1px solid #334155',
-                    background: '#1e293b',
-                    color: '#f8fafc',
-                    fontSize: '0.72rem',
-                    cursor: 'pointer'
-                  }}
-                >
-                  {copiedScript ? <Check size={13} color="#34d399" /> : <Copy size={13} />}
-                  <span>{copiedScript ? 'Tersalin!' : 'Copy Script'}</span>
-                </button>
+              <FileSpreadsheet size={18} />
+            </div>
+            <div>
+              <div style={{ fontSize: '0.86rem', fontWeight: 800, color: 'var(--text-primary)' }}>
+                Google Spreadsheet {sheetConnected ? 'Terhubung Aktif' : 'Belum Terhubung'}
               </div>
-              <pre style={{ margin: 0, maxHeight: '240px', overflow: 'auto', fontFamily: 'monospace', whiteSpace: 'pre' }}>
-                {GOOGLE_APPS_SCRIPT_TEMPLATE}
-              </pre>
+              <div style={{ fontSize: '0.73rem', color: 'var(--text-muted)' }}>
+                Setiap input dari petugas otomatis masuk ke 11 tab produk. Klik <strong>Sync Semua Tab ke Sheets</strong> setelah ada edit/hapus agar tab REKAP ikut terbaru.
+              </div>
             </div>
-          )}
-
-          <form onSubmit={handleSaveConfig} style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(260px, 1fr))', gap: '10px', alignItems: 'end' }}>
-            <div>
-              <label style={{ display: 'block', fontSize: '0.73rem', fontWeight: 700, color: '#475569', marginBottom: '4px' }}>
-                Google Apps Script Web App URL (untuk Auto-Sync)
-              </label>
-              <input
-                type="url"
-                value={webhookUrl}
-                onChange={(e) => setWebhookUrl(e.target.value)}
-                placeholder="https://script.google.com/macros/s/.../exec"
-                style={{ width: '100%', padding: '8px 10px', borderRadius: '8px', border: '1px solid #cbd5e1', fontSize: '0.8rem' }}
-              />
-            </div>
-            <div>
-              <label style={{ display: 'block', fontSize: '0.73rem', fontWeight: 700, color: '#475569', marginBottom: '4px' }}>
-                Link File Google Spreadsheet (Opsional, buat shortcut)
-              </label>
-              <input
-                type="url"
-                value={viewUrl}
-                onChange={(e) => setViewUrl(e.target.value)}
-                placeholder="https://docs.google.com/spreadsheets/d/..."
-                style={{ width: '100%', padding: '8px 10px', borderRadius: '8px', border: '1px solid #cbd5e1', fontSize: '0.8rem' }}
-              />
-            </div>
-            <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap' }}>
-              <button
-                type="submit"
-                disabled={savingConfig}
-                style={{
-                  padding: '8px 14px',
-                  borderRadius: '8px',
-                  border: '1px solid #cbd5e1',
-                  background: '#ffffff',
-                  fontSize: '0.78rem',
-                  fontWeight: 700,
-                  color: '#0f172a',
-                  cursor: 'pointer'
-                }}
-              >
-                {savingConfig ? 'Menyimpan...' : 'Simpan URL'}
-              </button>
-              <button
-                type="button"
-                onClick={handleFullSyncSheet}
-                disabled={syncingSheet || !webhookUrl.trim()}
-                style={{
-                  display: 'inline-flex',
-                  alignItems: 'center',
-                  gap: '6px',
-                  padding: '8px 14px',
-                  borderRadius: '8px',
-                  border: 'none',
-                  background: '#059669',
-                  color: '#ffffff',
-                  fontSize: '0.78rem',
-                  fontWeight: 700,
-                  cursor: syncingSheet || !webhookUrl.trim() ? 'not-allowed' : 'pointer',
-                  opacity: syncingSheet || !webhookUrl.trim() ? 0.55 : 1
-                }}
-              >
-                <UploadCloud size={14} />
-                <span>{syncingSheet ? 'Syncing...' : 'Sync Semua Tab ke Sheets'}</span>
-              </button>
-            </div>
-          </form>
+          </div>
         </section>
 
-        {/* 2. Panel Uji Coba Push ke Physical Inventory Odoo (KHUSUS PRODUK TESTING) */}
-        <section style={{ background: '#fffbeb', border: '1px solid #fde68a', borderRadius: '14px', padding: '14px 16px', display: 'flex', flexDirection: 'column', gap: '10px' }}>
+        {/* Panel Uji Coba Push ke Physical Inventory Odoo (KHUSUS PRODUK TESTING) */}
+        <section
+          style={{
+            background: 'var(--status-amber-bg)',
+            border: '1px solid var(--status-amber-border)',
+            borderRadius: '14px',
+            padding: '14px 16px',
+            display: 'flex',
+            flexDirection: 'column',
+            gap: '10px'
+          }}
+        >
           <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
-            <FlaskConical size={18} color="#b45309" />
+            <FlaskConical size={18} style={{ color: 'var(--status-amber)' }} />
             <div>
-              <div style={{ fontSize: '0.88rem', fontWeight: 800, color: '#78350f' }}>
+              <div style={{ fontSize: '0.88rem', fontWeight: 800, color: 'var(--text-primary)' }}>
                 Sandbox Uji Coba Push ke Physical Inventory Odoo (Terkunci HANYA Produk TESTING)
               </div>
-              <div style={{ fontSize: '0.74rem', color: '#92400e' }}>
+              <div style={{ fontSize: '0.74rem', color: 'var(--text-secondary)' }}>
                 Aman 100% — hanya menyentuh 7 produk Testing untuk mensimulasikan alur &ldquo;nol-kan stok &amp; isi hasil SO&rdquo;.
               </div>
             </div>
@@ -481,7 +401,15 @@ export default function StockOpnameRecapPage() {
             <select
               value={testWarehouse}
               onChange={(e) => setTestWarehouse(e.target.value)}
-              style={{ padding: '7px 10px', borderRadius: '8px', border: '1px solid #fcd34d', background: '#ffffff', fontSize: '0.8rem', fontWeight: 700 }}
+              style={{
+                padding: '7px 10px',
+                borderRadius: '8px',
+                border: '1px solid var(--status-amber-border)',
+                background: 'var(--bg-input)',
+                color: 'var(--text-primary)',
+                fontSize: '0.8rem',
+                fontWeight: 700
+              }}
             >
               {SO_WAREHOUSES.map((w) => (
                 <option key={w.code} value={w.code}>
@@ -490,7 +418,7 @@ export default function StockOpnameRecapPage() {
               ))}
             </select>
 
-            <label style={{ display: 'inline-flex', alignItems: 'center', gap: '6px', fontSize: '0.78rem', color: '#78350f', fontWeight: 600 }}>
+            <label style={{ display: 'inline-flex', alignItems: 'center', gap: '6px', fontSize: '0.78rem', color: 'var(--text-primary)', fontWeight: 600 }}>
               <input
                 type="checkbox"
                 checked={zeroUncounted}
@@ -506,9 +434,9 @@ export default function StockOpnameRecapPage() {
               style={{
                 padding: '7px 12px',
                 borderRadius: '8px',
-                border: '1px solid #d97706',
-                background: '#ffffff',
-                color: '#b45309',
+                border: '1px solid var(--status-amber)',
+                background: 'var(--bg-card)',
+                color: 'var(--status-amber)',
                 fontSize: '0.76rem',
                 fontWeight: 700,
                 cursor: 'pointer'
@@ -537,15 +465,24 @@ export default function StockOpnameRecapPage() {
           </div>
 
           {odooResult?.report?.length > 0 && (
-            <div style={{ background: '#ffffff', borderRadius: '8px', padding: '10px', border: '1px solid #fde68a', fontSize: '0.74rem' }}>
+            <div
+              style={{
+                background: 'var(--bg-card)',
+                borderRadius: '8px',
+                padding: '10px',
+                border: '1px solid var(--status-amber-border)',
+                fontSize: '0.74rem',
+                color: 'var(--text-primary)'
+              }}
+            >
               {odooResult.report.map((r) => (
-                <div key={r.product_id} style={{ display: 'flex', justifyContent: 'space-between', padding: '3px 0', borderBottom: '1px solid #fef3c7' }}>
+                <div key={r.product_id} style={{ display: 'flex', justifyContent: 'space-between', padding: '4px 0', borderBottom: '1px solid var(--border-subtle)', gap: '10px', flexWrap: 'wrap' }}>
                   <span>
                     <strong>{r.product_name}</strong> ({r.action === 'zeroed_uncounted' ? 'Di-nolkan' : 'Dari Hasil SO'})
                   </span>
                   <span>
                     On Hand awal: <strong>{formatNum(r.previous_on_hand)}</strong> → Counted:{' '}
-                    <strong style={{ color: '#047857' }}>{formatNum(r.counted_set_to)}</strong>
+                    <strong style={{ color: 'var(--status-emerald)' }}>{formatNum(r.counted_set_to)}</strong>
                   </span>
                 </div>
               ))}
@@ -553,14 +490,30 @@ export default function StockOpnameRecapPage() {
           )}
         </section>
 
-        {/* 3. Ringkasan per Sheet & Tabel Rekap */}
-        <section style={{ background: '#ffffff', border: '1px solid #e2e8f0', borderRadius: '14px', overflow: 'hidden' }}>
-          <div style={{ padding: '12px 16px', borderBottom: '1px solid #e2e8f0', display: 'flex', flexWrap: 'wrap', alignItems: 'center', justifyContent: 'space-between', gap: '10px' }}>
+        {/* Tabel Rekap */}
+        <section
+          style={{
+            background: 'var(--bg-card)',
+            border: '1px solid var(--border-default)',
+            borderRadius: '14px',
+            overflow: 'hidden',
+            boxShadow: 'var(--shadow-subtle)'
+          }}
+        >
+          <div style={{ padding: '12px 16px', borderBottom: '1px solid var(--border-default)', display: 'flex', flexWrap: 'wrap', alignItems: 'center', justifyContent: 'space-between', gap: '10px' }}>
             <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap', alignItems: 'center' }}>
               <select
                 value={filterWarehouse}
                 onChange={(e) => setFilterWarehouse(e.target.value)}
-                style={{ padding: '7px 10px', borderRadius: '8px', border: '1px solid #cbd5e1', fontSize: '0.78rem', fontWeight: 600 }}
+                style={{
+                  padding: '7px 10px',
+                  borderRadius: '8px',
+                  border: '1px solid var(--border-strong)',
+                  background: 'var(--bg-input)',
+                  color: 'var(--text-primary)',
+                  fontSize: '0.78rem',
+                  fontWeight: 600
+                }}
               >
                 <option value="">Semua Gudang (WHGB, WHSX, WHRDM)</option>
                 {SO_WAREHOUSES.map((w) => (
@@ -571,7 +524,15 @@ export default function StockOpnameRecapPage() {
               <select
                 value={filterSheet}
                 onChange={(e) => setFilterSheet(e.target.value)}
-                style={{ padding: '7px 10px', borderRadius: '8px', border: '1px solid #cbd5e1', fontSize: '0.78rem', fontWeight: 600 }}
+                style={{
+                  padding: '7px 10px',
+                  borderRadius: '8px',
+                  border: '1px solid var(--border-strong)',
+                  background: 'var(--bg-input)',
+                  color: 'var(--text-primary)',
+                  fontSize: '0.78rem',
+                  fontWeight: 600
+                }}
               >
                 <option value="">Semua Sheet (11 Tab)</option>
                 {SO_SHEETS.map((s) => {
@@ -584,7 +545,7 @@ export default function StockOpnameRecapPage() {
                 })}
               </select>
 
-              <label style={{ display: 'inline-flex', alignItems: 'center', gap: '5px', fontSize: '0.76rem', color: '#475569' }}>
+              <label style={{ display: 'inline-flex', alignItems: 'center', gap: '5px', fontSize: '0.76rem', color: 'var(--text-secondary)', cursor: 'pointer' }}>
                 <input
                   type="checkbox"
                   checked={includeOdoo}
@@ -598,7 +559,7 @@ export default function StockOpnameRecapPage() {
           <div style={{ overflowX: 'auto' }}>
             <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: '0.78rem', textAlign: 'left' }}>
               <thead>
-                <tr style={{ background: '#f8fafc', borderBottom: '1px solid #e2e8f0', color: '#64748b', fontSize: '0.7rem', textTransform: 'uppercase' }}>
+                <tr style={{ background: 'var(--bg-card-subtle)', borderBottom: '1px solid var(--border-default)', color: 'var(--text-muted)', fontSize: '0.7rem', textTransform: 'uppercase' }}>
                   <th style={{ padding: '10px 14px' }}>Sheet</th>
                   <th style={{ padding: '10px 10px' }}>Gudang</th>
                   <th style={{ padding: '10px 10px' }}>Produk - Variant</th>
@@ -612,32 +573,32 @@ export default function StockOpnameRecapPage() {
               <tbody>
                 {loading ? (
                   <tr>
-                    <td colSpan={8} style={{ padding: '28px', textAlign: 'center', color: '#64748b' }}>
+                    <td colSpan={8} style={{ padding: '28px', textAlign: 'center', color: 'var(--text-muted)' }}>
                       Memuat data rekap...
                     </td>
                   </tr>
                 ) : recaps.length === 0 ? (
                   <tr>
-                    <td colSpan={8} style={{ padding: '28px', textAlign: 'center', color: '#94a3b8' }}>
+                    <td colSpan={8} style={{ padding: '28px', textAlign: 'center', color: 'var(--text-muted)' }}>
                       Belum ada data input Stock Opname pada filter ini.
                     </td>
                   </tr>
                 ) : (
                   recaps.map((r) => (
-                    <tr key={r.key} style={{ borderBottom: '1px solid #f1f5f9' }}>
-                      <td style={{ padding: '9px 14px', fontWeight: 700, whiteSpace: 'nowrap' }}>{r.sheet}</td>
-                      <td style={{ padding: '9px 10px', whiteSpace: 'nowrap' }}>{r.warehouse_code}</td>
+                    <tr key={r.key} style={{ borderBottom: '1px solid var(--border-subtle)' }}>
+                      <td style={{ padding: '9px 14px', fontWeight: 700, whiteSpace: 'nowrap', color: 'var(--text-primary)' }}>{r.sheet}</td>
+                      <td style={{ padding: '9px 10px', whiteSpace: 'nowrap', color: 'var(--text-secondary)' }}>{r.warehouse_code}</td>
                       <td style={{ padding: '9px 10px' }}>
-                        <div style={{ fontWeight: 600, color: '#0f172a' }}>{r.product_name}</div>
-                        <div style={{ fontSize: '0.68rem', color: '#64748b' }}>
+                        <div style={{ fontWeight: 600, color: 'var(--text-primary)' }}>{r.product_name}</div>
+                        <div style={{ fontSize: '0.68rem', color: 'var(--text-muted)' }}>
                           {r.is_manual ? 'INPUT MANUAL' : `SKU: ${r.sku}`}
                         </div>
                       </td>
-                      <td style={{ padding: '9px 10px', color: '#475569' }}>{r.lot_name || '—'}</td>
-                      <td style={{ padding: '9px 10px', textAlign: 'right', fontWeight: 800, fontVariantNumeric: 'tabular-nums' }}>
+                      <td style={{ padding: '9px 10px', color: 'var(--text-secondary)' }}>{r.lot_name || '—'}</td>
+                      <td style={{ padding: '9px 10px', textAlign: 'right', fontWeight: 800, color: 'var(--text-primary)', fontVariantNumeric: 'tabular-nums' }}>
                         {formatNum(r.total_qty)} {r.uom}
                       </td>
-                      <td style={{ padding: '9px 10px', textAlign: 'right', color: '#475569', fontVariantNumeric: 'tabular-nums' }}>
+                      <td style={{ padding: '9px 10px', textAlign: 'right', color: 'var(--text-secondary)', fontVariantNumeric: 'tabular-nums' }}>
                         {formatNum(r.odoo_on_hand)}
                       </td>
                       <td
@@ -646,12 +607,12 @@ export default function StockOpnameRecapPage() {
                           textAlign: 'right',
                           fontWeight: 700,
                           fontVariantNumeric: 'tabular-nums',
-                          color: r.diff_qty > 0 ? '#059669' : r.diff_qty < 0 ? '#dc2626' : '#64748b'
+                          color: r.diff_qty > 0 ? 'var(--status-emerald)' : r.diff_qty < 0 ? 'var(--status-rose)' : 'var(--text-muted)'
                         }}
                       >
                         {r.diff_qty === null ? '—' : `${r.diff_qty > 0 ? '+' : ''}${formatNum(r.diff_qty)}`}
                       </td>
-                      <td style={{ padding: '9px 14px', fontSize: '0.73rem', color: '#475569' }}>
+                      <td style={{ padding: '9px 14px', fontSize: '0.73rem', color: 'var(--text-secondary)' }}>
                         {(r.counters || []).join(', ')} ({r.entry_count}x)
                       </td>
                     </tr>
