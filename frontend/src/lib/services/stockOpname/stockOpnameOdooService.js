@@ -1,5 +1,9 @@
 import { adminOdooClient } from '../../odoo/odooClient.js';
-import { SO_SHEET_BY_KEY, SO_WAREHOUSE_BY_CODE } from './stockOpnameConfig.js';
+import {
+  DEFAULT_SO_LOT,
+  SO_SHEET_BY_KEY,
+  SO_WAREHOUSE_BY_CODE
+} from './stockOpnameConfig.js';
 
 const CATALOG_CACHE_TTL_MS = 10 * 60 * 1000; // 10 minutes
 const catalogCache = new Map();
@@ -142,23 +146,117 @@ export async function getOdooOnHandMap({ warehouseCodes = ['WHGB', 'WHSX', 'WHRD
     }
   );
 
-  // Map by `${locationId}|${productId}` -> total qty (and per lot if needed)
+  // Map by `${locationId}|${productId}` -> product total AND `${locationId}|${productId}|${LOT}` -> lot total
   const totals = {};
   for (const q of quants || []) {
     const locId = q.location_id?.[0];
     const prodId = q.product_id?.[0];
     if (!locId || !prodId) continue;
-    const key = `${locId}|${prodId}`;
-    totals[key] = Math.round(((totals[key] || 0) + Number(q.quantity || 0)) * 1000) / 1000;
+    const qty = Number(q.quantity || 0);
+    const prodKey = `${locId}|${prodId}`;
+    totals[prodKey] = Math.round(((totals[prodKey] || 0) + qty) * 1000) / 1000;
+
+    const lotName = String(q.lot_id?.[1] || '').trim().toUpperCase();
+    if (lotName) {
+      const lotKey = `${locId}|${prodId}|${lotName}`;
+      totals[lotKey] = Math.round(((totals[lotKey] || 0) + qty) * 1000) / 1000;
+    }
   }
   return totals;
 }
 
 /**
+ * Fetch existing lots for a product in a specific warehouse (plus recent lots of that product).
+ */
+export async function getProductLotsInWarehouse({ productId, warehouseCode = 'WHGB' }) {
+  const pid = Number(productId);
+  if (!pid) return [];
+
+  const wh = SO_WAREHOUSE_BY_CODE[warehouseCode];
+  await adminOdooClient.authenticate();
+
+  const byName = new Map();
+
+  if (wh) {
+    const quants = await adminOdooClient.executeKw(
+      'stock.quant',
+      'search_read',
+      [
+        [
+          ['location_id', '=', wh.locationId],
+          ['product_id', '=', pid],
+          ['lot_id', '!=', false]
+        ]
+      ],
+      { fields: ['lot_id', 'quantity'], limit: 30, order: 'quantity desc' }
+    );
+
+    for (const q of quants || []) {
+      const lotId = q.lot_id?.[0];
+      const lotName = String(q.lot_id?.[1] || '').trim();
+      if (!lotName) continue;
+      const prev = byName.get(lotName);
+      byName.set(lotName, {
+        lot_id: lotId,
+        lot_name: lotName,
+        qty_in_wh: Math.round(((prev?.qty_in_wh || 0) + Number(q.quantity || 0)) * 1000) / 1000
+      });
+    }
+  }
+
+  // If no quant in this warehouse yet, fetch latest known stock.lot records for this product
+  if (byName.size === 0) {
+    const lots = await adminOdooClient.executeKw(
+      'stock.lot',
+      'search_read',
+      [[['product_id', '=', pid]]],
+      { fields: ['id', 'name'], limit: 10, order: 'id desc' }
+    );
+    for (const l of lots || []) {
+      const lotName = String(l.name || '').trim();
+      if (lotName && !byName.has(lotName)) {
+        byName.set(lotName, { lot_id: l.id, lot_name: lotName, qty_in_wh: 0 });
+      }
+    }
+  }
+
+  return Array.from(byName.values()).sort((a, b) => b.qty_in_wh - a.qty_in_wh);
+}
+
+/**
+ * Find existing stock.lot or create a new one for a lot-tracked product.
+ */
+export async function findOrCreateOdooLot({ productId, lotName, companyId = 1 }) {
+  const cleanName = String(lotName || DEFAULT_SO_LOT).trim() || DEFAULT_SO_LOT;
+  const existing = await adminOdooClient.executeKw(
+    'stock.lot',
+    'search_read',
+    [
+      [
+        ['product_id', '=', Number(productId)],
+        ['name', '=', cleanName],
+        ['company_id', '=', companyId]
+      ]
+    ],
+    { fields: ['id', 'name'], limit: 1 }
+  );
+
+  if (existing && existing.length > 0) {
+    return existing[0].id;
+  }
+
+  return adminOdooClient.executeKw('stock.lot', 'create', [
+    {
+      name: cleanName,
+      product_id: Number(productId),
+      company_id: companyId
+    }
+  ]);
+}
+
+/**
  * SANDBOX TEST PUSH TO ODOO (Strictly restricted to TESTING products only!).
- * Sets Counted = total SO qty for counted TESTING products in the selected warehouse,
- * and optionally sets Counted = 0 for uncounted TESTING products in that warehouse,
- * then applies inventory adjustment in Odoo.
+ * Supports both tracking='none' and tracking='lot' (auto-resolves/creates lot, defaults to SO-2026).
  */
 export async function applyTestingOpnameToOdoo({
   warehouseCode,
@@ -177,20 +275,32 @@ export async function applyTestingOpnameToOdoo({
     'product.product',
     'search_read',
     [testingDef.odooDomain],
-    { fields: ['id', 'display_name', 'default_code'], limit: 50 }
+    { fields: ['id', 'display_name', 'default_code', 'tracking'], limit: 50 }
   );
-  const allowedTestingIds = new Set((testingProds || []).map((p) => p.id));
+  const prodById = new Map((testingProds || []).map((p) => [p.id, p]));
+  const allowedTestingIds = new Set(prodById.keys());
 
-  // Build desired target qty per product_id in this warehouse
-  const targetByProdId = new Map();
+  // Build desired target qty per (product_id, lot_name) in this warehouse
+  const targets = new Map();
   for (const item of recapItems) {
     if (item.sheet !== 'TESTING' || item.warehouse_code !== wh.code) continue;
     const pid = Number(item.odoo_product_id);
     if (!allowedTestingIds.has(pid)) continue;
-    targetByProdId.set(pid, (targetByProdId.get(pid) || 0) + Number(item.total_qty || 0));
+    const prod = prodById.get(pid);
+    const needsLot = prod?.tracking === 'lot';
+    const effectiveLot = needsLot
+      ? String(item.lot_name || DEFAULT_SO_LOT).trim() || DEFAULT_SO_LOT
+      : '';
+    const key = `${pid}|${effectiveLot.toUpperCase()}`;
+    const prev = targets.get(key);
+    targets.set(key, {
+      product_id: pid,
+      lot_name: effectiveLot,
+      qty: Math.round(((prev?.qty || 0) + Number(item.total_qty || 0)) * 1000) / 1000
+    });
   }
 
-  // Read existing quants in this warehouse for TESTING products
+  // Read ALL existing quants in this warehouse for TESTING products (including all lots)
   const existingQuants = await adminOdooClient.executeKw(
     'stock.quant',
     'search_read',
@@ -200,58 +310,91 @@ export async function applyTestingOpnameToOdoo({
         ['product_id', 'in', Array.from(allowedTestingIds)]
       ]
     ],
-    { fields: ['id', 'product_id', 'quantity', 'inventory_quantity', 'inventory_quantity_set'], limit: 200 }
+    { fields: ['id', 'product_id', 'lot_id', 'quantity', 'inventory_quantity', 'inventory_quantity_set'], limit: 500 }
   );
 
-  const quantByProdId = new Map();
+  const quantByKey = new Map();
   for (const q of existingQuants || []) {
-    if (q.product_id?.[0]) quantByProdId.set(q.product_id[0], q);
+    const pid = q.product_id?.[0];
+    if (!pid) continue;
+    const lotName = String(q.lot_id?.[1] || '').trim().toUpperCase();
+    quantByKey.set(`${pid}|${lotName}`, q);
   }
 
   const touchedQuantIds = [];
+  const handledQuantIds = new Set();
   const report = [];
 
-  for (const prod of testingProds || []) {
-    const hasCount = targetByProdId.has(prod.id);
-    const existingQ = quantByProdId.get(prod.id);
-
-    if (!hasCount && (!zeroUncountedTesting || !existingQ || Number(existingQ.quantity || 0) === 0)) {
-      continue;
-    }
-
-    const desiredQty = hasCount ? targetByProdId.get(prod.id) : 0;
-
+  // 1. Apply all counted targets (per product + lot)
+  for (const [key, target] of targets.entries()) {
+    const prod = prodById.get(target.product_id);
+    const existingQ = quantByKey.get(key);
     let quantId = existingQ?.id || null;
+
     if (quantId) {
       await adminOdooClient.executeKw(
         'stock.quant',
         'write',
-        [[quantId], { inventory_quantity: desiredQty, inventory_quantity_set: true }],
+        [[quantId], { inventory_quantity: target.qty, inventory_quantity_set: true }],
         { context: { inventory_mode: true } }
       );
     } else {
-      quantId = await adminOdooClient.executeKw(
-        'stock.quant',
-        'create',
-        [{
-          location_id: wh.locationId,
-          product_id: prod.id,
-          inventory_quantity: desiredQty,
-          inventory_quantity_set: true
-        }],
-        { context: { inventory_mode: true } }
-      );
+      const createVals = {
+        location_id: wh.locationId,
+        product_id: target.product_id,
+        inventory_quantity: target.qty,
+        inventory_quantity_set: true
+      };
+      if (target.lot_name) {
+        createVals.lot_id = await findOrCreateOdooLot({
+          productId: target.product_id,
+          lotName: target.lot_name
+        });
+      }
+      quantId = await adminOdooClient.executeKw('stock.quant', 'create', [createVals], {
+        context: { inventory_mode: true }
+      });
     }
 
     touchedQuantIds.push(quantId);
+    handledQuantIds.add(quantId);
     report.push({
-      product_id: prod.id,
-      product_name: prod.display_name,
+      product_id: target.product_id,
+      product_name: prod?.display_name || `#${target.product_id}`,
+      lot_name: target.lot_name || '',
       quant_id: quantId,
       previous_on_hand: existingQ ? Number(existingQ.quantity || 0) : 0,
-      counted_set_to: desiredQty,
-      action: hasCount ? 'counted_from_so' : 'zeroed_uncounted'
+      counted_set_to: target.qty,
+      action: 'counted_from_so'
     });
+  }
+
+  // 2. Zero all uncounted existing quants (including old lots) if zeroUncountedTesting = true
+  if (zeroUncountedTesting) {
+    for (const q of existingQuants || []) {
+      if (handledQuantIds.has(q.id)) continue;
+      if (Number(q.quantity || 0) === 0) continue;
+      const pid = q.product_id?.[0];
+      const prod = prodById.get(pid);
+
+      await adminOdooClient.executeKw(
+        'stock.quant',
+        'write',
+        [[q.id], { inventory_quantity: 0, inventory_quantity_set: true }],
+        { context: { inventory_mode: true } }
+      );
+
+      touchedQuantIds.push(q.id);
+      report.push({
+        product_id: pid,
+        product_name: prod?.display_name || q.product_id?.[1] || `#${pid}`,
+        lot_name: q.lot_id?.[1] || '',
+        quant_id: q.id,
+        previous_on_hand: Number(q.quantity || 0),
+        counted_set_to: 0,
+        action: 'zeroed_uncounted'
+      });
+    }
   }
 
   if (applyImmediately && touchedQuantIds.length > 0) {

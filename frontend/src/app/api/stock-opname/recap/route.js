@@ -39,8 +39,18 @@ export async function GET(req) {
     }
 
     const enrichedRecaps = recaps.map((r) => {
-      const onHandKey = r.location_id && r.odoo_product_id ? `${r.location_id}|${r.odoo_product_id}` : null;
-      const odooOnHand = onHandKey && onHandMap[onHandKey] !== undefined ? onHandMap[onHandKey] : null;
+      const lotSuffix = String(r.lot_name || '').trim().toUpperCase();
+      const lotKey =
+        r.location_id && r.odoo_product_id && lotSuffix
+          ? `${r.location_id}|${r.odoo_product_id}|${lotSuffix}`
+          : null;
+      const prodKey = r.location_id && r.odoo_product_id ? `${r.location_id}|${r.odoo_product_id}` : null;
+      const odooOnHand =
+        lotKey && onHandMap[lotKey] !== undefined
+          ? onHandMap[lotKey]
+          : prodKey && onHandMap[prodKey] !== undefined
+            ? onHandMap[prodKey]
+            : null;
       return {
         ...r,
         odoo_on_hand: odooOnHand,

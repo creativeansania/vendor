@@ -21,6 +21,8 @@ import {
 } from 'lucide-react';
 import ThemeToggle from '@/components/ThemeToggle';
 import {
+  DEFAULT_SO_LOT,
+  QUICK_SO_LOTS,
   SO_WAREHOUSES,
   SO_SHEETS,
   SO_SHEET_BY_KEY
@@ -104,6 +106,8 @@ export default function StockOpnameInputPage() {
   const [manualName, setManualName] = useState('');
   const [manualUom, setManualUom] = useState('pcs');
   const [lotName, setLotName] = useState('');
+  const [lotSuggestions, setLotSuggestions] = useState([]);
+  const [loadingLots, setLoadingLots] = useState(false);
   const [qty, setQty] = useState('');
   const [areaNote, setAreaNote] = useState('');
 
@@ -128,7 +132,34 @@ export default function StockOpnameInputPage() {
     activeSheet === 'KAIN' ||
     activeSheet === 'GREIGE' ||
     ['yard', 'meter', 'roll', 'm', 'yd'].includes(String(activeUom || '').toLowerCase());
+  const isLotTrackedProduct = !isManual && !sheetDef.manualOnly && selectedProduct?.tracking === 'lot';
   const parsedQty = parseMultiRollQty(qty);
+
+  // Fetch existing Odoo lots in this warehouse whenever a lot-tracked product is selected
+  useEffect(() => {
+    if (!isLotTrackedProduct || !selectedProduct?.id) {
+      setLotSuggestions([]);
+      return;
+    }
+    let cancelled = false;
+    setLoadingLots(true);
+    fetch(`/api/stock-opname/lots?product_id=${selectedProduct.id}&warehouse=${encodeURIComponent(warehouseCode)}`, {
+      cache: 'no-store'
+    })
+      .then((r) => r.json())
+      .then((json) => {
+        if (!cancelled && json.success) {
+          setLotSuggestions(json.lots || []);
+        }
+      })
+      .catch(() => {})
+      .finally(() => {
+        if (!cancelled) setLoadingLots(false);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [isLotTrackedProduct, selectedProduct?.id, warehouseCode]);
 
   // Restore saved counter name & warehouse from localStorage
   useEffect(() => {
@@ -274,6 +305,8 @@ export default function StockOpnameInputPage() {
         : rollSummaryText
       : trimmedNote;
 
+    const effectiveLotName = lotName.trim() || (isLotTrackedProduct ? DEFAULT_SO_LOT : '');
+
     setSubmitting(true);
     try {
       const payload = {
@@ -284,7 +317,7 @@ export default function StockOpnameInputPage() {
         odoo_product_id: useManual ? null : selectedProduct.id,
         sku: useManual ? 'MANUAL' : selectedProduct.sku || '',
         product_name: useManual ? manualName.trim() : selectedProduct.display_name,
-        lot_name: lotName.trim(),
+        lot_name: effectiveLotName,
         qty: parsed.total,
         rolls: finalRolls,
         uom: activeUom,
@@ -933,26 +966,98 @@ export default function StockOpnameInputPage() {
             </div>
 
             <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(160px, 1fr))', gap: '10px' }}>
-              {(sheetDef.showLot || selectedProduct?.tracking === 'lot') && (
+              {(sheetDef.showLot || isLotTrackedProduct) && (
                 <div>
-                  <label style={{ display: 'block', fontSize: '0.74rem', fontWeight: 700, color: 'var(--text-secondary)', marginBottom: '4px' }}>
-                    No. Lot / Roll (Opsional)
+                  <label style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: '4px', fontSize: '0.74rem', fontWeight: 700, color: 'var(--text-secondary)', marginBottom: '4px' }}>
+                    <span>No. Lot / Roll</span>
+                    {isLotTrackedProduct && (
+                      <span
+                        style={{
+                          fontSize: '0.66rem',
+                          fontWeight: 700,
+                          padding: '1px 7px',
+                          borderRadius: '999px',
+                          background: 'var(--status-amber-bg)',
+                          color: 'var(--status-amber)',
+                          border: '1px solid var(--status-amber-border)'
+                        }}
+                      >
+                        Pakai Lot · Kosong = {DEFAULT_SO_LOT}
+                      </span>
+                    )}
                   </label>
                   <input
                     type="text"
                     value={lotName}
                     onChange={(e) => setLotName(e.target.value)}
-                    placeholder="Contoh: LOT-2026-001"
+                    placeholder={
+                      isLotTrackedProduct
+                        ? `Kosongkan = otomatis "${DEFAULT_SO_LOT}", atau pilih/ketik...`
+                        : 'Opsional (misal: 1 atau SO-2026)'
+                    }
                     style={{
                       width: '100%',
                       padding: '10px 11px',
                       borderRadius: '9px',
-                      border: '1px solid var(--border-strong)',
+                      border: isLotTrackedProduct ? '1px solid var(--status-amber-border)' : '1px solid var(--border-strong)',
                       background: 'var(--bg-input)',
                       fontSize: '0.84rem',
                       color: 'var(--text-primary)'
                     }}
                   />
+
+                  {isLotTrackedProduct && (
+                    <div style={{ display: 'flex', flexWrap: 'wrap', gap: '5px', marginTop: '6px', alignItems: 'center' }}>
+                      {loadingLots && (
+                        <span style={{ fontSize: '0.68rem', color: 'var(--text-muted)' }}>Memuat lot gudang...</span>
+                      )}
+                      {lotSuggestions.slice(0, 6).map((l) => {
+                        const active = lotName.trim() === l.lot_name;
+                        return (
+                          <button
+                            key={l.lot_name}
+                            type="button"
+                            onClick={() => setLotName(l.lot_name)}
+                            style={{
+                              padding: '3px 8px',
+                              borderRadius: '999px',
+                              border: active ? '1.5px solid var(--status-indigo)' : '1px solid var(--border-default)',
+                              background: active ? 'var(--status-indigo-bg)' : 'var(--bg-card-subtle)',
+                              color: active ? 'var(--status-indigo)' : 'var(--text-secondary)',
+                              fontSize: '0.7rem',
+                              fontWeight: 700,
+                              cursor: 'pointer'
+                            }}
+                          >
+                            Lot {l.lot_name}
+                            {l.qty_in_wh > 0 ? ` (${formatNum(l.qty_in_wh)})` : ''}
+                          </button>
+                        );
+                      })}
+                      {QUICK_SO_LOTS.filter((q) => !lotSuggestions.some((l) => l.lot_name === q)).map((q) => {
+                        const active = lotName.trim() === q;
+                        return (
+                          <button
+                            key={q}
+                            type="button"
+                            onClick={() => setLotName(q)}
+                            style={{
+                              padding: '3px 8px',
+                              borderRadius: '999px',
+                              border: active ? '1.5px solid var(--status-amber)' : '1px dashed var(--status-amber-border)',
+                              background: active ? 'var(--status-amber-bg)' : 'transparent',
+                              color: 'var(--status-amber)',
+                              fontSize: '0.7rem',
+                              fontWeight: 700,
+                              cursor: 'pointer'
+                            }}
+                          >
+                            {q === DEFAULT_SO_LOT ? `${q} (Default)` : `Lot ${q}`}
+                          </button>
+                        );
+                      })}
+                    </div>
+                  )}
                 </div>
               )}
 

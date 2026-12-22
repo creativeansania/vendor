@@ -476,9 +476,10 @@ export default function StockOpnameRecapPage() {
               }}
             >
               {odooResult.report.map((r) => (
-                <div key={r.product_id} style={{ display: 'flex', justifyContent: 'space-between', padding: '4px 0', borderBottom: '1px solid var(--border-subtle)', gap: '10px', flexWrap: 'wrap' }}>
+                <div key={r.quant_id || `${r.product_id}-${r.lot_name || ''}`} style={{ display: 'flex', justifyContent: 'space-between', padding: '4px 0', borderBottom: '1px solid var(--border-subtle)', gap: '10px', flexWrap: 'wrap' }}>
                   <span>
-                    <strong>{r.product_name}</strong> ({r.action === 'zeroed_uncounted' ? 'Di-nolkan' : 'Dari Hasil SO'})
+                    <strong>{r.product_name}</strong>
+                    {r.lot_name ? ` [Lot: ${r.lot_name}]` : ''} ({r.action === 'zeroed_uncounted' ? 'Di-nolkan' : 'Dari Hasil SO'})
                   </span>
                   <span>
                     On Hand awal: <strong>{formatNum(r.previous_on_hand)}</strong> → Counted:{' '}

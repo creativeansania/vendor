@@ -1,3 +1,6 @@
+export const DEFAULT_SO_LOT = 'SO-2026';
+export const QUICK_SO_LOTS = ['SO-2026', '1'];
+
 export const SO_WAREHOUSES = [
   { code: 'WHGB', name: 'Gudang Gedebage', locationId: 8, locationName: 'WHGB/Stock' },
   { code: 'WHSX', name: 'Gudang Susantex', locationId: 188, locationName: 'WHSX/Stock' },
