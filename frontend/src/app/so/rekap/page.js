@@ -13,7 +13,10 @@ import {
   ExternalLink,
   Database,
   CheckSquare,
-  Square
+  Square,
+  Search,
+  ChevronLeft,
+  ChevronRight
 } from 'lucide-react';
 import ThemeToggle from '@/components/ThemeToggle';
 import {
@@ -36,6 +39,10 @@ function escapeCsv(val) {
 export default function StockOpnameRecapPage() {
   const [filterWarehouse, setFilterWarehouse] = useState('');
   const [filterSheet, setFilterSheet] = useState('');
+  const [searchQuery, setSearchQuery] = useState('');
+  const [onlyDiff, setOnlyDiff] = useState(false);
+  const [page, setPage] = useState(1);
+  const [pageSize, setPageSize] = useState(50);
   const [includeOdoo, setIncludeOdoo] = useState(true);
   const [includeRefSheet, setIncludeRefSheet] = useState(true);
 
@@ -104,9 +111,39 @@ export default function StockOpnameRecapPage() {
     }
   }, [filterWarehouse, filterSheet]);
 
+  // Reset page when filters/search change
+  useEffect(() => {
+    setPage(1);
+  }, [filterWarehouse, filterSheet, searchQuery, onlyDiff, pageSize]);
+
+  const filteredRecaps = useMemo(() => {
+    const tokens = searchQuery.trim().toLowerCase().split(/\s+/).filter(Boolean);
+    return recaps.filter((r) => {
+      if (onlyDiff) {
+        const hasDiff =
+          (r.diff_qty !== null && r.diff_qty !== 0) ||
+          (r.diff_ref_sheet !== null && r.diff_ref_sheet !== 0) ||
+          (r.diff_odoo_vs_sheet !== null && r.diff_odoo_vs_sheet !== 0);
+        if (!hasDiff) return false;
+      }
+      if (tokens.length > 0) {
+        const hay = `${r.sheet} ${r.warehouse_code} ${r.sku} ${r.product_name} ${r.lot_name} ${(r.counters || []).join(' ')}`.toLowerCase();
+        if (!tokens.every((t) => hay.includes(t))) return false;
+      }
+      return true;
+    });
+  }, [recaps, searchQuery, onlyDiff]);
+
+  const totalPages = Math.max(1, Math.ceil(filteredRecaps.length / pageSize));
+  const safePage = Math.min(page, totalPages);
+  const pagedRecaps = useMemo(() => {
+    const start = (safePage - 1) * pageSize;
+    return filteredRecaps.slice(start, start + pageSize);
+  }, [filteredRecaps, safePage, pageSize]);
+
   const uploadableRecaps = useMemo(
-    () => recaps.filter((r) => Boolean(r.odoo_product_id)),
-    [recaps]
+    () => filteredRecaps.filter((r) => Boolean(r.odoo_product_id)),
+    [filteredRecaps]
   );
 
   const selectedKeySet = useMemo(() => new Set(selectedKeys), [selectedKeys]);
@@ -121,9 +158,10 @@ export default function StockOpnameRecapPage() {
 
   const toggleSelectAll = () => {
     if (allUploadableSelected) {
-      setSelectedKeys([]);
+      const visibleIds = new Set(uploadableRecaps.map((r) => r.key));
+      setSelectedKeys((prev) => prev.filter((k) => !visibleIds.has(k)));
     } else {
-      setSelectedKeys(uploadableRecaps.map((r) => r.key));
+      setSelectedKeys((prev) => Array.from(new Set([...prev, ...uploadableRecaps.map((r) => r.key)])));
     }
   };
 
@@ -165,7 +203,7 @@ export default function StockOpnameRecapPage() {
       'Jumlah Input',
       'Petugas'
     ];
-    const rows = recaps.map((r) => [
+    const rows = filteredRecaps.map((r) => [
       r.sheet,
       r.warehouse_code,
       r.is_manual ? 'MANUAL' : 'ODOO',
@@ -622,7 +660,72 @@ export default function StockOpnameRecapPage() {
             boxShadow: 'var(--shadow-subtle)'
           }}
         >
-          <div style={{ padding: '12px 16px', borderBottom: '1px solid var(--border-default)', display: 'flex', flexWrap: 'wrap', alignItems: 'center', justifyContent: 'space-between', gap: '10px' }}>
+          <div style={{ padding: '12px 16px', borderBottom: '1px solid var(--border-default)', display: 'flex', flexDirection: 'column', gap: '10px' }}>
+            <div style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', justifyContent: 'space-between', gap: '8px' }}>
+              <div style={{ position: 'relative', flex: '1 1 260px', minWidth: '220px' }}>
+                <Search size={14} style={{ position: 'absolute', left: '10px', top: '50%', transform: 'translateY(-50%)', color: 'var(--text-muted)' }} />
+                <input
+                  type="text"
+                  value={searchQuery}
+                  onChange={(e) => setSearchQuery(e.target.value)}
+                  placeholder="Cari SKU, Nama Produk, Lot, atau Nama Petugas..."
+                  style={{
+                    width: '100%',
+                    padding: '8px 12px 8px 32px',
+                    borderRadius: '9px',
+                    border: '1px solid var(--border-strong)',
+                    background: 'var(--bg-input)',
+                    color: 'var(--text-primary)',
+                    fontSize: '0.8rem',
+                    outline: 'none'
+                  }}
+                />
+              </div>
+
+              <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
+                <select
+                  value={pageSize}
+                  onChange={(e) => setPageSize(Number(e.target.value))}
+                  style={{
+                    padding: '7px 9px',
+                    borderRadius: '8px',
+                    border: '1px solid var(--border-strong)',
+                    background: 'var(--bg-input)',
+                    color: 'var(--text-primary)',
+                    fontSize: '0.76rem',
+                    fontWeight: 600
+                  }}
+                >
+                  <option value={25}>25 / hal</option>
+                  <option value={50}>50 / hal</option>
+                  <option value={100}>100 / hal</option>
+                </select>
+
+                {uploadableRecaps.length > 0 && (
+                  <button
+                    type="button"
+                    onClick={toggleSelectAll}
+                    style={{
+                      display: 'inline-flex',
+                      alignItems: 'center',
+                      gap: '6px',
+                      padding: '7px 11px',
+                      borderRadius: '8px',
+                      border: '1px solid var(--border-default)',
+                      background: 'var(--bg-card-subtle)',
+                      color: 'var(--text-primary)',
+                      fontSize: '0.75rem',
+                      fontWeight: 700,
+                      cursor: 'pointer'
+                    }}
+                  >
+                    {allUploadableSelected ? <CheckSquare size={14} style={{ color: 'var(--status-indigo)' }} /> : <Square size={14} />}
+                    <span>{allUploadableSelected ? 'Batal Pilih Semua' : `Pilih Semua (${uploadableRecaps.length})`}</span>
+                  </button>
+                )}
+              </div>
+            </div>
+
             <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap', alignItems: 'center' }}>
               <select
                 value={filterWarehouse}
@@ -670,10 +773,19 @@ export default function StockOpnameRecapPage() {
               <label style={{ display: 'inline-flex', alignItems: 'center', gap: '5px', fontSize: '0.76rem', color: 'var(--text-secondary)', cursor: 'pointer' }}>
                 <input
                   type="checkbox"
+                  checked={onlyDiff}
+                  onChange={(e) => setOnlyDiff(e.target.checked)}
+                />
+                Hanya yang selisih
+              </label>
+
+              <label style={{ display: 'inline-flex', alignItems: 'center', gap: '5px', fontSize: '0.76rem', color: 'var(--text-secondary)', cursor: 'pointer' }}>
+                <input
+                  type="checkbox"
                   checked={includeOdoo}
                   onChange={(e) => setIncludeOdoo(e.target.checked)}
                 />
-                Tampilkan On Hand Odoo
+                On Hand Odoo
               </label>
 
               {refSheetConnected && (
@@ -683,33 +795,10 @@ export default function StockOpnameRecapPage() {
                     checked={includeRefSheet}
                     onChange={(e) => setIncludeRefSheet(e.target.checked)}
                   />
-                  Tampilkan Stok Sheet 2027
+                  Stok Sheet 2027
                 </label>
               )}
             </div>
-
-            {uploadableRecaps.length > 0 && (
-              <button
-                type="button"
-                onClick={toggleSelectAll}
-                style={{
-                  display: 'inline-flex',
-                  alignItems: 'center',
-                  gap: '6px',
-                  padding: '6px 11px',
-                  borderRadius: '8px',
-                  border: '1px solid var(--border-default)',
-                  background: 'var(--bg-card-subtle)',
-                  color: 'var(--text-primary)',
-                  fontSize: '0.75rem',
-                  fontWeight: 700,
-                  cursor: 'pointer'
-                }}
-              >
-                {allUploadableSelected ? <CheckSquare size={14} style={{ color: 'var(--status-indigo)' }} /> : <Square size={14} />}
-                <span>{allUploadableSelected ? 'Batal Pilih Semua' : `Pilih Semua (${uploadableRecaps.length})`}</span>
-              </button>
-            )}
           </div>
 
           <div style={{ overflowX: 'auto' }}>
@@ -749,14 +838,16 @@ export default function StockOpnameRecapPage() {
                       Memuat data rekap...
                     </td>
                   </tr>
-                ) : recaps.length === 0 ? (
+                ) : filteredRecaps.length === 0 ? (
                   <tr>
                     <td colSpan={refSheetConnected ? 12 : 9} style={{ padding: '28px', textAlign: 'center', color: 'var(--text-muted)' }}>
-                      Belum ada data input Stock Opname pada filter ini.
+                      {recaps.length === 0
+                        ? 'Belum ada data input Stock Opname pada filter ini.'
+                        : 'Tidak ada data cocok dengan pencarian / filter selisih.'}
                     </td>
                   </tr>
                 ) : (
-                  recaps.map((r) => {
+                  pagedRecaps.map((r) => {
                     const canUpload = Boolean(r.odoo_product_id);
                     const checked = selectedKeySet.has(r.key);
                     return (
@@ -869,6 +960,82 @@ export default function StockOpnameRecapPage() {
               </tbody>
             </table>
           </div>
+
+          {filteredRecaps.length > 0 && (
+            <div
+              style={{
+                padding: '10px 16px',
+                borderTop: '1px solid var(--border-default)',
+                background: 'var(--bg-card-subtle)',
+                display: 'flex',
+                alignItems: 'center',
+                justifyContent: 'space-between',
+                gap: '10px',
+                flexWrap: 'wrap',
+                fontSize: '0.76rem',
+                color: 'var(--text-muted)'
+              }}
+            >
+              <span>
+                Menampilkan <strong>{(safePage - 1) * pageSize + 1}</strong>–
+                <strong>{Math.min(safePage * pageSize, filteredRecaps.length)}</strong> dari{' '}
+                <strong>{filteredRecaps.length}</strong> item
+                {filteredRecaps.length !== recaps.length ? ` (difilter dari ${recaps.length})` : ''}
+              </span>
+
+              {totalPages > 1 && (
+                <div style={{ display: 'inline-flex', alignItems: 'center', gap: '6px' }}>
+                  <button
+                    type="button"
+                    disabled={safePage <= 1}
+                    onClick={() => setPage((p) => Math.max(1, p - 1))}
+                    style={{
+                      display: 'inline-flex',
+                      alignItems: 'center',
+                      gap: '3px',
+                      padding: '5px 10px',
+                      borderRadius: '7px',
+                      border: '1px solid var(--border-default)',
+                      background: 'var(--bg-card)',
+                      color: 'var(--text-primary)',
+                      fontSize: '0.75rem',
+                      fontWeight: 600,
+                      cursor: safePage <= 1 ? 'not-allowed' : 'pointer',
+                      opacity: safePage <= 1 ? 0.45 : 1
+                    }}
+                  >
+                    <ChevronLeft size={14} />
+                    Prev
+                  </button>
+                  <span style={{ fontWeight: 700, color: 'var(--text-primary)', padding: '0 6px' }}>
+                    Halaman {safePage} / {totalPages}
+                  </span>
+                  <button
+                    type="button"
+                    disabled={safePage >= totalPages}
+                    onClick={() => setPage((p) => Math.min(totalPages, p + 1))}
+                    style={{
+                      display: 'inline-flex',
+                      alignItems: 'center',
+                      gap: '3px',
+                      padding: '5px 10px',
+                      borderRadius: '7px',
+                      border: '1px solid var(--border-default)',
+                      background: 'var(--bg-card)',
+                      color: 'var(--text-primary)',
+                      fontSize: '0.75rem',
+                      fontWeight: 600,
+                      cursor: safePage >= totalPages ? 'not-allowed' : 'pointer',
+                      opacity: safePage >= totalPages ? 0.45 : 1
+                    }}
+                  >
+                    Next
+                    <ChevronRight size={14} />
+                  </button>
+                </div>
+              )}
+            </div>
+          )}
         </section>
       </main>
     </div>

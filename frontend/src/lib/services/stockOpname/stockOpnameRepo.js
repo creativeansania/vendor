@@ -7,8 +7,10 @@ import {
 
 const ENTRY_ACTION = 'stock_opname_entry';
 const CONFIG_ACTION = 'stock_opname_config';
+const REF_CACHE_ACTION = 'stock_opname_ref_cache';
 const SYSTEM_USER_ID = 0;
-const REF_SHEET_CACHE_TTL_MS = 5 * 60 * 1000; // 5 minutes
+const REF_SHEET_RAM_TTL_MS = 5 * 60 * 1000; // 5 minutes in RAM
+const REF_SHEET_DB_TTL_MS = 30 * 60 * 1000; // 30 minutes in Supabase (1 single row)
 let refSheetCache = { url: '', ts: 0, data: null };
 
 function normalizeEntryRow(row) {
@@ -389,21 +391,62 @@ export async function fullSyncToGoogleSheet(webhookUrl) {
 
 /**
  * Fetch stock map from external reference Google Spreadsheet (e.g. 2027-STOCK GUDANG) via read-only Apps Script Web App.
- * Returns { by_wh_sku: { "WHGB|SKU": qty }, by_sku: { "SKU": qty }, fetched_at, sku_count }
+ * Uses 2-layer cache: RAM (5 min) -> Supabase single row (30 min) -> Apps Script live fetch.
  */
 export async function getRefSheetStockMap({ url = '', forceRefresh = false } = {}) {
   const targetUrl = String(url || '').trim();
   if (!targetUrl) return null;
 
+  // Layer 1: In-memory RAM cache (5 min)
   if (
     !forceRefresh &&
     refSheetCache.data &&
     refSheetCache.url === targetUrl &&
-    Date.now() - refSheetCache.ts < REF_SHEET_CACHE_TTL_MS
+    Date.now() - refSheetCache.ts < REF_SHEET_RAM_TTL_MS
   ) {
     return refSheetCache.data;
   }
 
+  // Layer 2: Supabase persistent single-row cache (30 min)
+  let existingCacheRowId = null;
+  try {
+    const { data: cacheRows } = await supabaseServer
+      .from('audit_logs')
+      .select('id, after_data, created_at')
+      .eq('user_id', SYSTEM_USER_ID)
+      .eq('action', REF_CACHE_ACTION)
+      .eq('reason', 'default')
+      .order('id', { ascending: false })
+      .limit(1);
+
+    const row = cacheRows?.[0];
+    if (row) {
+      existingCacheRowId = row.id;
+      const d = row.after_data || {};
+      const cachedAtMs = d.cached_at ? new Date(d.cached_at).getTime() : 0;
+      if (
+        !forceRefresh &&
+        d.source_url === targetUrl &&
+        d.by_sku &&
+        cachedAtMs > 0 &&
+        Date.now() - cachedAtMs < REF_SHEET_DB_TTL_MS
+      ) {
+        const normalizedFromDb = {
+          by_wh_sku: d.by_wh_sku || {},
+          by_sku: d.by_sku || {},
+          tabs_scanned: d.tabs_scanned || 0,
+          sku_count: d.sku_count || Object.keys(d.by_sku || {}).length,
+          fetched_at: d.fetched_at || d.cached_at
+        };
+        refSheetCache = { url: targetUrl, ts: Date.now(), data: normalizedFromDb };
+        return normalizedFromDb;
+      }
+    }
+  } catch (dbReadErr) {
+    console.warn('[StockOpname] Ref sheet DB cache read warning:', dbReadErr.message);
+  }
+
+  // Layer 3: Live fetch from Google Apps Script
   const res = await fetch(targetUrl, {
     method: 'GET',
     redirect: 'follow',
@@ -426,14 +469,40 @@ export async function getRefSheetStockMap({ url = '', forceRefresh = false } = {
     throw new Error(parsed?.error || parsed?.message || 'Spreadsheet referensi mengembalikan error.');
   }
 
+  const nowIso = new Date().toISOString();
   const normalized = {
     by_wh_sku: parsed.by_wh_sku || {},
     by_sku: parsed.by_sku || {},
     tabs_scanned: parsed.tabs_scanned || 0,
     sku_count: parsed.sku_count || Object.keys(parsed.by_sku || {}).length,
-    fetched_at: parsed.fetched_at || new Date().toISOString()
+    fetched_at: parsed.fetched_at || nowIso
   };
 
   refSheetCache = { url: targetUrl, ts: Date.now(), data: normalized };
+
+  // Persist to single reusable row in Supabase (best effort)
+  try {
+    const dbPayload = {
+      source_url: targetUrl,
+      cached_at: nowIso,
+      ...normalized
+    };
+    if (existingCacheRowId) {
+      await supabaseServer
+        .from('audit_logs')
+        .update({ after_data: dbPayload })
+        .eq('id', existingCacheRowId);
+    } else {
+      await supabaseServer.from('audit_logs').insert({
+        user_id: SYSTEM_USER_ID,
+        action: REF_CACHE_ACTION,
+        reason: 'default',
+        after_data: dbPayload
+      });
+    }
+  } catch (dbWriteErr) {
+    console.warn('[StockOpname] Ref sheet DB cache write warning:', dbWriteErr.message);
+  }
+
   return normalized;
 }

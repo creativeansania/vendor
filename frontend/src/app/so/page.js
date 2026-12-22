@@ -1,6 +1,6 @@
 'use client';
 
-import { useState, useEffect, useCallback, useRef } from 'react';
+import { useState, useEffect, useCallback, useRef, useMemo } from 'react';
 import Link from 'next/link';
 import {
   ClipboardList,
@@ -17,7 +17,9 @@ import {
   RefreshCw,
   User,
   Warehouse,
-  Package
+  Package,
+  ChevronLeft,
+  ChevronRight
 } from 'lucide-react';
 import ThemeToggle from '@/components/ThemeToggle';
 import {
@@ -111,10 +113,13 @@ export default function StockOpnameInputPage() {
   const [qty, setQty] = useState('');
   const [areaNote, setAreaNote] = useState('');
 
-  // Entries list & feedback
+  // Entries list, search & pagination
   const [entries, setEntries] = useState([]);
   const [loadingEntries, setLoadingEntries] = useState(false);
   const [onlyMine, setOnlyMine] = useState(false);
+  const [historySearch, setHistorySearch] = useState('');
+  const [historyPage, setHistoryPage] = useState(1);
+  const HISTORY_PAGE_SIZE = 20;
   const [submitting, setSubmitting] = useState(false);
   const [sheetConnected, setSheetConnected] = useState(false);
   const [sheetViewUrl, setSheetViewUrl] = useState('');
@@ -241,7 +246,7 @@ export default function StockOpnameInputPage() {
       const qs = new URLSearchParams({
         sheet: activeSheet,
         warehouse: warehouseCode,
-        limit: '120'
+        limit: '500'
       });
       if (onlyMine && counterName.trim()) {
         qs.set('counter', counterName.trim());
@@ -384,7 +389,28 @@ export default function StockOpnameInputPage() {
     }
   };
 
-  const totalQtySheet = entries.reduce((sum, e) => sum + Number(e.qty || 0), 0);
+  const filteredEntries = useMemo(() => {
+    const q = historySearch.trim().toLowerCase();
+    if (!q) return entries;
+    const tokens = q.split(/\s+/).filter(Boolean);
+    return entries.filter((e) => {
+      const hay = `${e.sku || ''} ${e.product_name || ''} ${e.counter_name || ''} ${e.lot_name || ''} ${e.area_note || ''}`.toLowerCase();
+      return tokens.every((t) => hay.includes(t));
+    });
+  }, [entries, historySearch]);
+
+  const historyTotalPages = Math.max(1, Math.ceil(filteredEntries.length / HISTORY_PAGE_SIZE));
+  const safeHistoryPage = Math.min(historyPage, historyTotalPages);
+  const pagedEntries = useMemo(() => {
+    const start = (safeHistoryPage - 1) * HISTORY_PAGE_SIZE;
+    return filteredEntries.slice(start, start + HISTORY_PAGE_SIZE);
+  }, [filteredEntries, safeHistoryPage]);
+
+  useEffect(() => {
+    setHistoryPage(1);
+  }, [activeSheet, warehouseCode, onlyMine, historySearch]);
+
+  const totalQtySheet = filteredEntries.reduce((sum, e) => sum + Number(e.qty || 0), 0);
 
   return (
     <div style={{ minHeight: '100vh', background: 'var(--bg-canvas)', color: 'var(--text-primary)', paddingBottom: '48px' }}>
@@ -1135,11 +1161,30 @@ export default function StockOpnameInputPage() {
                 Riwayat Input — {activeSheet} ({warehouseCode})
               </div>
               <div style={{ fontSize: '0.73rem', color: 'var(--text-muted)' }}>
-                {entries.length} baris input · Total sementara: <strong>{formatNum(totalQtySheet)}</strong>
+                {filteredEntries.length} baris input · Total sementara: <strong>{formatNum(totalQtySheet)}</strong>
               </div>
             </div>
 
-            <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
+            <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
+              <div style={{ position: 'relative' }}>
+                <Search size={13} style={{ position: 'absolute', left: '8px', top: '50%', transform: 'translateY(-50%)', color: 'var(--text-muted)' }} />
+                <input
+                  type="text"
+                  value={historySearch}
+                  onChange={(e) => setHistorySearch(e.target.value)}
+                  placeholder="Cari riwayat..."
+                  style={{
+                    width: '150px',
+                    padding: '5px 8px 5px 26px',
+                    borderRadius: '8px',
+                    border: '1px solid var(--border-strong)',
+                    background: 'var(--bg-input)',
+                    color: 'var(--text-primary)',
+                    fontSize: '0.74rem',
+                    outline: 'none'
+                  }}
+                />
+              </div>
               <label style={{ display: 'inline-flex', alignItems: 'center', gap: '5px', fontSize: '0.75rem', color: 'var(--text-secondary)', cursor: 'pointer' }}>
                 <input
                   type="checkbox"
@@ -1172,13 +1217,20 @@ export default function StockOpnameInputPage() {
             </div>
           </div>
 
-          {entries.length === 0 ? (
+          {filteredEntries.length === 0 ? (
             <div style={{ padding: '28px 14px', textAlign: 'center', fontSize: '0.8rem', color: 'var(--text-muted)' }}>
-              Belum ada input untuk sheet <strong>{activeSheet}</strong> di gudang <strong>{warehouseCode}</strong>.
+              {entries.length === 0 ? (
+                <>
+                  Belum ada input untuk sheet <strong>{activeSheet}</strong> di gudang <strong>{warehouseCode}</strong>.
+                </>
+              ) : (
+                <>Tidak ada riwayat cocok dengan &ldquo;{historySearch}&rdquo;.</>
+              )}
             </div>
           ) : (
+            <>
             <div style={{ display: 'flex', flexDirection: 'column' }}>
-              {entries.map((e) => {
+              {pagedEntries.map((e) => {
                 const isEditing = editingId === e.id;
                 return (
                   <div
@@ -1285,6 +1337,77 @@ export default function StockOpnameInputPage() {
                 );
               })}
             </div>
+            {historyTotalPages > 1 && (
+              <div
+                style={{
+                  padding: '10px 14px',
+                  borderTop: '1px solid var(--border-default)',
+                  background: 'var(--bg-card-subtle)',
+                  display: 'flex',
+                  alignItems: 'center',
+                  justifyContent: 'space-between',
+                  gap: '8px',
+                  flexWrap: 'wrap',
+                  fontSize: '0.75rem',
+                  color: 'var(--text-muted)'
+                }}
+              >
+                <span>
+                  Menampilkan {(safeHistoryPage - 1) * HISTORY_PAGE_SIZE + 1}–
+                  {Math.min(safeHistoryPage * HISTORY_PAGE_SIZE, filteredEntries.length)} dari {filteredEntries.length}
+                </span>
+                <div style={{ display: 'inline-flex', alignItems: 'center', gap: '6px' }}>
+                  <button
+                    type="button"
+                    disabled={safeHistoryPage <= 1}
+                    onClick={() => setHistoryPage((p) => Math.max(1, p - 1))}
+                    style={{
+                      display: 'inline-flex',
+                      alignItems: 'center',
+                      gap: '3px',
+                      padding: '5px 9px',
+                      borderRadius: '7px',
+                      border: '1px solid var(--border-default)',
+                      background: 'var(--bg-card)',
+                      color: 'var(--text-primary)',
+                      fontSize: '0.74rem',
+                      fontWeight: 600,
+                      cursor: safeHistoryPage <= 1 ? 'not-allowed' : 'pointer',
+                      opacity: safeHistoryPage <= 1 ? 0.45 : 1
+                    }}
+                  >
+                    <ChevronLeft size={14} />
+                    Prev
+                  </button>
+                  <span style={{ fontWeight: 700, color: 'var(--text-primary)', padding: '0 4px' }}>
+                    Hal {safeHistoryPage} / {historyTotalPages}
+                  </span>
+                  <button
+                    type="button"
+                    disabled={safeHistoryPage >= historyTotalPages}
+                    onClick={() => setHistoryPage((p) => Math.min(historyTotalPages, p + 1))}
+                    style={{
+                      display: 'inline-flex',
+                      alignItems: 'center',
+                      gap: '3px',
+                      padding: '5px 9px',
+                      borderRadius: '7px',
+                      border: '1px solid var(--border-default)',
+                      background: 'var(--bg-card)',
+                      color: 'var(--text-primary)',
+                      fontSize: '0.74rem',
+                      fontWeight: 600,
+                      cursor: safeHistoryPage >= historyTotalPages ? 'not-allowed' : 'pointer',
+                      opacity: safeHistoryPage >= historyTotalPages ? 0.45 : 1
+                    }}
+                  >
+                    Next
+                    <ChevronRight size={14} />
+                  </button>
+                </div>
+              </div>
+            )}
+            </>
           )}
         </section>
       </main>
