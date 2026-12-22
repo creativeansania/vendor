@@ -48,6 +48,7 @@ export async function POST(req) {
       product_name: body?.product_name,
       lot_name: body?.lot_name || '',
       qty: body?.qty,
+      rolls: Array.isArray(body?.rolls) ? body.rolls : [],
       uom: body?.uom || 'pcs',
       area_note: body?.area_note || ''
     });

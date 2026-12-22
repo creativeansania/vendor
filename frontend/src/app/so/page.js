@@ -32,6 +32,49 @@ function formatNum(val) {
   return new Intl.NumberFormat('id-ID', { maximumFractionDigits: 3 }).format(n);
 }
 
+/**
+ * Parse single qty or comma-separated multi-roll qty (decimal uses dot '.').
+ * Example: "80.19, 75.5, 82" -> { valid: true, rolls: [80.19, 75.5, 82], total: 237.69 }
+ */
+function parseMultiRollQty(raw) {
+  const text = String(raw || '').trim();
+  if (!text) return { valid: false, empty: true, rolls: [], total: 0, invalidTokens: [] };
+
+  const parts = text
+    .split(',')
+    .map((p) => p.trim())
+    .filter((p) => p !== '');
+
+  if (parts.length === 0) {
+    return { valid: false, empty: true, rolls: [], total: 0, invalidTokens: [] };
+  }
+
+  const rolls = [];
+  const invalidTokens = [];
+
+  for (const part of parts) {
+    if (!/^\d+(\.\d+)?$/.test(part)) {
+      invalidTokens.push(part);
+      continue;
+    }
+    const n = Number(part);
+    if (!Number.isFinite(n) || n < 0) {
+      invalidTokens.push(part);
+      continue;
+    }
+    rolls.push(Math.round(n * 1000) / 1000);
+  }
+
+  const total = Math.round(rolls.reduce((s, n) => s + n, 0) * 1000) / 1000;
+  return {
+    valid: invalidTokens.length === 0 && rolls.length > 0,
+    empty: false,
+    rolls,
+    total,
+    invalidTokens
+  };
+}
+
 function formatTimeWib(iso) {
   if (!iso) return '-';
   const d = new Date(iso);
@@ -80,6 +123,12 @@ export default function StockOpnameInputPage() {
 
   const qtyInputRef = useRef(null);
   const sheetDef = SO_SHEET_BY_KEY[activeSheet] || SO_SHEETS[0];
+  const activeUom = isManual || sheetDef.manualOnly ? manualUom : selectedProduct?.uom || sheetDef.defaultUom;
+  const isRollMode =
+    activeSheet === 'KAIN' ||
+    activeSheet === 'GREIGE' ||
+    ['yard', 'meter', 'roll', 'm', 'yd'].includes(String(activeUom || '').toLowerCase());
+  const parsedQty = parseMultiRollQty(qty);
 
   // Restore saved counter name & warehouse from localStorage
   useEffect(() => {
@@ -202,10 +251,28 @@ export default function StockOpnameInputPage() {
       setFeedback({ text: 'Ketik Nama Produk & Variant pada kolom Tulis Manual.', type: 'error' });
       return;
     }
-    if (qty === '' || Number(qty) < 0 || !Number.isFinite(Number(qty))) {
-      setFeedback({ text: 'Isi angka Qty yang valid.', type: 'error' });
+
+    const parsed = parseMultiRollQty(qty);
+    if (parsed.empty || !parsed.valid) {
+      setFeedback({
+        text:
+          parsed.invalidTokens.length > 0
+            ? `Format angka tidak valid: "${parsed.invalidTokens.join(', ')}". Pisah per roll pakai koma (,) dan desimal pakai titik (.), misal: 80.19, 75.5`
+            : 'Isi angka Qty yang valid.',
+        type: 'error'
+      });
       return;
     }
+
+    const finalRolls = parsed.rolls.length > 1 || isRollMode ? parsed.rolls : [];
+    const rollSummaryText =
+      parsed.rolls.length > 1 ? `${parsed.rolls.length} roll: ${parsed.rolls.join(', ')}` : '';
+    const trimmedNote = areaNote.trim();
+    const combinedAreaNote = rollSummaryText
+      ? trimmedNote
+        ? `${trimmedNote} | ${rollSummaryText}`
+        : rollSummaryText
+      : trimmedNote;
 
     setSubmitting(true);
     try {
@@ -218,9 +285,10 @@ export default function StockOpnameInputPage() {
         sku: useManual ? 'MANUAL' : selectedProduct.sku || '',
         product_name: useManual ? manualName.trim() : selectedProduct.display_name,
         lot_name: lotName.trim(),
-        qty: Number(qty),
-        uom: useManual ? manualUom : selectedProduct.uom || sheetDef.defaultUom,
-        area_note: areaNote.trim()
+        qty: parsed.total,
+        rolls: finalRolls,
+        uom: activeUom,
+        area_note: combinedAreaNote
       };
 
       const res = await fetch('/api/stock-opname/entries', {
@@ -235,9 +303,9 @@ export default function StockOpnameInputPage() {
 
       const saved = json.entry;
       setFeedback({
-        text: `Tersimpan: ${saved.product_name} = ${formatNum(saved.qty)} ${saved.uom} (${warehouseCode})${
-          saved.sheet_synced ? ' · Terkirim ke Google Sheets' : ''
-        }`,
+        text: `Tersimpan: ${saved.product_name} = ${formatNum(saved.qty)} ${saved.uom}${
+          parsed.rolls.length > 1 ? ` (${parsed.rolls.length} roll)` : ''
+        } (${warehouseCode})${saved.sheet_synced ? ' · Terkirim ke Google Sheets' : ''}`,
         type: 'success'
       });
 
@@ -758,44 +826,142 @@ export default function StockOpnameInputPage() {
           )}
 
           {/* Qty + Lot + Area Note */}
-          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(150px, 1fr))', gap: '10px' }}>
+          <div style={{ display: 'grid', gridTemplateColumns: isRollMode ? '1fr' : 'repeat(auto-fit, minmax(150px, 1fr))', gap: '10px' }}>
             <div>
-              <label style={{ display: 'block', fontSize: '0.74rem', fontWeight: 700, color: 'var(--text-secondary)', marginBottom: '4px' }}>
-                Qty Hitung ({isManual || sheetDef.manualOnly ? manualUom : selectedProduct?.uom || sheetDef.defaultUom})
+              <label style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: '6px', fontSize: '0.74rem', fontWeight: 700, color: 'var(--text-secondary)', marginBottom: '4px' }}>
+                <span>
+                  {isRollMode
+                    ? `Qty per Roll (${activeUom}) — pisah koma (,) · desimal titik (.)`
+                    : `Qty Hitung (${activeUom})`}
+                </span>
+                {!parsedQty.empty && parsedQty.valid && parsedQty.rolls.length > 1 && (
+                  <span
+                    style={{
+                      fontSize: '0.72rem',
+                      fontWeight: 800,
+                      padding: '2px 8px',
+                      borderRadius: '999px',
+                      background: 'var(--status-emerald-bg)',
+                      color: 'var(--status-emerald)',
+                      border: '1px solid var(--status-emerald-border)'
+                    }}
+                  >
+                    {parsedQty.rolls.length} roll · Total {formatNum(parsedQty.total)} {activeUom}
+                  </span>
+                )}
               </label>
               <input
                 ref={qtyInputRef}
-                type="number"
-                step="any"
-                min="0"
+                type={isRollMode ? 'text' : 'number'}
+                inputMode={isRollMode ? 'text' : 'decimal'}
+                step={isRollMode ? undefined : 'any'}
+                min={isRollMode ? undefined : '0'}
                 required
                 value={qty}
                 onChange={(e) => setQty(e.target.value)}
-                placeholder="0"
+                placeholder={isRollMode ? 'Contoh: 80.19, 75.5, 82' : '0'}
                 style={{
                   width: '100%',
                   padding: '10px 12px',
                   borderRadius: '9px',
-                  border: '1.5px solid var(--status-indigo)',
+                  border:
+                    !parsedQty.empty && !parsedQty.valid
+                      ? '1.5px solid var(--status-rose)'
+                      : '1.5px solid var(--status-indigo)',
                   background: 'var(--bg-input)',
-                  fontSize: '1.05rem',
+                  fontSize: '1.02rem',
                   fontWeight: 800,
                   color: 'var(--text-primary)',
                   outline: 'none'
                 }}
               />
+
+              {isRollMode && parsedQty.empty && (
+                <div style={{ fontSize: '0.7rem', color: 'var(--text-muted)', marginTop: '4px' }}>
+                  Bisa input banyak roll sekaligus dipisah koma <strong>(,)</strong>, gunakan titik <strong>(.)</strong> untuk desimal (contoh: <code>80.19, 75.5, 82</code>).
+                </div>
+              )}
+
+              {!parsedQty.empty && !parsedQty.valid && (
+                <div style={{ fontSize: '0.72rem', fontWeight: 600, color: 'var(--status-rose)', marginTop: '4px' }}>
+                  Format tidak valid: <strong>{parsedQty.invalidTokens.join(', ')}</strong> — pisah roll pakai koma (,) dan desimal pakai titik (.).
+                </div>
+              )}
+
+              {!parsedQty.empty && parsedQty.valid && (parsedQty.rolls.length > 1 || isRollMode) && (
+                <div
+                  style={{
+                    marginTop: '6px',
+                    padding: '8px 10px',
+                    borderRadius: '9px',
+                    background: 'var(--bg-card-subtle)',
+                    border: '1px solid var(--border-default)',
+                    display: 'flex',
+                    flexWrap: 'wrap',
+                    alignItems: 'center',
+                    gap: '6px',
+                    fontSize: '0.74rem'
+                  }}
+                >
+                  <span style={{ fontWeight: 700, color: 'var(--text-secondary)' }}>
+                    Terbaca {parsedQty.rolls.length} roll:
+                  </span>
+                  {parsedQty.rolls.map((r, idx) => (
+                    <span
+                      key={`${idx}-${r}`}
+                      style={{
+                        padding: '2px 7px',
+                        borderRadius: '6px',
+                        background: 'var(--status-indigo-bg)',
+                        color: 'var(--status-indigo)',
+                        border: '1px solid var(--status-indigo-border)',
+                        fontWeight: 700,
+                        fontVariantNumeric: 'tabular-nums'
+                      }}
+                    >
+                      #{idx + 1}: {r}
+                    </span>
+                  ))}
+                  <span style={{ marginLeft: 'auto', fontWeight: 800, color: 'var(--status-emerald)' }}>
+                    Total: {formatNum(parsedQty.total)} {activeUom}
+                  </span>
+                </div>
+              )}
             </div>
 
-            {(sheetDef.showLot || selectedProduct?.tracking === 'lot') && (
+            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(160px, 1fr))', gap: '10px' }}>
+              {(sheetDef.showLot || selectedProduct?.tracking === 'lot') && (
+                <div>
+                  <label style={{ display: 'block', fontSize: '0.74rem', fontWeight: 700, color: 'var(--text-secondary)', marginBottom: '4px' }}>
+                    No. Lot / Roll (Opsional)
+                  </label>
+                  <input
+                    type="text"
+                    value={lotName}
+                    onChange={(e) => setLotName(e.target.value)}
+                    placeholder="Contoh: LOT-2026-001"
+                    style={{
+                      width: '100%',
+                      padding: '10px 11px',
+                      borderRadius: '9px',
+                      border: '1px solid var(--border-strong)',
+                      background: 'var(--bg-input)',
+                      fontSize: '0.84rem',
+                      color: 'var(--text-primary)'
+                    }}
+                  />
+                </div>
+              )}
+
               <div>
                 <label style={{ display: 'block', fontSize: '0.74rem', fontWeight: 700, color: 'var(--text-secondary)', marginBottom: '4px' }}>
-                  No. Lot / Roll (Opsional)
+                  Area / Rak / Catatan (Opsional)
                 </label>
                 <input
                   type="text"
-                  value={lotName}
-                  onChange={(e) => setLotName(e.target.value)}
-                  placeholder="Contoh: LOT-2026-001"
+                  value={areaNote}
+                  onChange={(e) => setAreaNote(e.target.value)}
+                  placeholder="Misal: Rak B2 / Karung 4"
                   style={{
                     width: '100%',
                     padding: '10px 11px',
@@ -807,27 +973,6 @@ export default function StockOpnameInputPage() {
                   }}
                 />
               </div>
-            )}
-
-            <div>
-              <label style={{ display: 'block', fontSize: '0.74rem', fontWeight: 700, color: 'var(--text-secondary)', marginBottom: '4px' }}>
-                Area / Rak / Catatan (Opsional)
-              </label>
-              <input
-                type="text"
-                value={areaNote}
-                onChange={(e) => setAreaNote(e.target.value)}
-                placeholder="Misal: Rak B2 / Karung 4"
-                style={{
-                  width: '100%',
-                  padding: '10px 11px',
-                  borderRadius: '9px',
-                  border: '1px solid var(--border-strong)',
-                  background: 'var(--bg-input)',
-                  fontSize: '0.84rem',
-                  color: 'var(--text-primary)'
-                }}
-              />
             </div>
           </div>
 
@@ -948,6 +1093,11 @@ export default function StockOpnameInputPage() {
                         {e.is_manual && (
                           <span style={{ fontSize: '0.64rem', fontWeight: 700, padding: '1px 6px', borderRadius: '999px', background: 'var(--status-amber-bg)', color: 'var(--status-amber)', border: '1px solid var(--status-amber-border)' }}>
                             MANUAL
+                          </span>
+                        )}
+                        {e.roll_count > 1 && (
+                          <span style={{ fontSize: '0.64rem', fontWeight: 700, padding: '1px 6px', borderRadius: '999px', background: 'var(--status-indigo-bg)', color: 'var(--status-indigo)', border: '1px solid var(--status-indigo-border)' }}>
+                            {e.roll_count} roll
                           </span>
                         )}
                       </div>

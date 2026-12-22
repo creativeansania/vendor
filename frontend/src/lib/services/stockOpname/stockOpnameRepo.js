@@ -24,6 +24,8 @@ function normalizeEntryRow(row) {
     product_name: d.product_name || '',
     lot_name: d.lot_name || '',
     qty: Number(d.qty || 0),
+    rolls: Array.isArray(d.rolls) ? d.rolls : [],
+    roll_count: Number(d.roll_count || (Array.isArray(d.rolls) ? d.rolls.length : 0)),
     uom: d.uom || 'pcs',
     area_note: d.area_note || '',
     sheet_synced: Boolean(d.sheet_synced),
@@ -130,6 +132,7 @@ export async function createSoEntry({
   product_name,
   lot_name = '',
   qty,
+  rolls = [],
   uom = 'pcs',
   area_note = ''
 }) {
@@ -145,7 +148,15 @@ export async function createSoEntry({
   const cleanProduct = String(product_name || '').trim();
   if (!cleanProduct) throw new Error('Produk wajib dipilih atau ditulis manual.');
 
-  const numQty = Number(qty);
+  const cleanRolls = Array.isArray(rolls)
+    ? rolls.map((v) => Math.round(Number(v) * 1000) / 1000).filter((n) => Number.isFinite(n) && n >= 0)
+    : [];
+
+  const numQty =
+    cleanRolls.length > 0
+      ? Math.round(cleanRolls.reduce((s, n) => s + n, 0) * 1000) / 1000
+      : Number(qty);
+
   if (!Number.isFinite(numQty) || numQty < 0) {
     throw new Error('Qty harus berupa angka valid (>= 0).');
   }
@@ -162,6 +173,8 @@ export async function createSoEntry({
     product_name: cleanProduct,
     lot_name: String(lot_name || '').trim(),
     qty: Math.round(numQty * 1000) / 1000,
+    rolls: cleanRolls,
+    roll_count: cleanRolls.length,
     uom: String(uom || sheetDef.defaultUom || 'pcs').trim(),
     area_note: String(area_note || '').trim(),
     sheet_synced: false,
