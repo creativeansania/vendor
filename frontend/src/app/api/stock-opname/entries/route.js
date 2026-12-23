@@ -39,6 +39,7 @@ export async function POST(req) {
   try {
     const body = await req.json();
     const entry = await createSoEntry({
+      client_id: body?.client_id || '',
       sheet: body?.sheet,
       warehouse_code: body?.warehouse_code,
       counter_name: body?.counter_name,

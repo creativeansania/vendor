@@ -626,3 +626,54 @@ html.dark .so-viewport {
   from { transform: rotate(0deg); }
   to { transform: rotate(360deg); }
 }
+
+/* Split Two-Box Roll Chip: [#1][ 20 ] */
+.so-roll-chip {
+  display: inline-flex;
+  align-items: stretch;
+  border-radius: 7px;
+  overflow: hidden;
+  border: 1px solid var(--so-border-strong);
+  line-height: 1;
+}
+
+.so-roll-idx {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 3px 6px;
+  font-size: 10px;
+  font-weight: 700;
+  background: var(--so-list-hover);
+  color: var(--so-text-muted);
+  border-right: 1px solid var(--so-border-strong);
+  font-variant-numeric: tabular-nums;
+}
+
+.so-roll-val {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 3px 8px;
+  font-size: 12.5px;
+  font-weight: 800;
+  background: var(--so-surface);
+  color: var(--so-text);
+  font-variant-numeric: tabular-nums;
+}
+
+/* Offline Queue Banner / Pill */
+.so-offline-pill {
+  height: 36px;
+  padding: 0 10px;
+  border-radius: 9px;
+  border: 1px solid var(--so-amber-border);
+  background: var(--so-amber-bg);
+  color: var(--so-amber);
+  font-size: 12px;
+  font-weight: 700;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  cursor: pointer;
+}

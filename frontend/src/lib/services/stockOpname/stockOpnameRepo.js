@@ -18,6 +18,7 @@ function normalizeEntryRow(row) {
   const d = row.after_data;
   return {
     id: row.id,
+    client_id: d.client_id || null,
     sheet: d.sheet || 'TESTING',
     warehouse_code: d.warehouse_code || 'WHGB',
     location_id: d.location_id || SO_WAREHOUSE_BY_CODE[d.warehouse_code]?.locationId || null,
@@ -137,6 +138,7 @@ export async function listSoEntries({ sheet = '', warehouseCode = '', counterNam
 }
 
 export async function createSoEntry({
+  client_id = '',
   sheet,
   warehouse_code,
   counter_name,
@@ -155,6 +157,21 @@ export async function createSoEntry({
 
   const wh = SO_WAREHOUSE_BY_CODE[warehouse_code];
   if (!wh) throw new Error(`Gudang "${warehouse_code}" tidak valid (pilih WHGB, WHSX, atau WHRDM).`);
+
+  const cleanClientId = String(client_id || '').trim();
+  if (cleanClientId) {
+    const { data: dupRows } = await supabaseServer
+      .from('audit_logs')
+      .select('id, reason, after_data, created_at')
+      .eq('user_id', SYSTEM_USER_ID)
+      .eq('action', ENTRY_ACTION)
+      .eq('reason', `${sheetDef.key}|${wh.code}`)
+      .filter('after_data->>client_id', 'eq', cleanClientId)
+      .limit(1);
+    if (dupRows && dupRows.length > 0) {
+      return normalizeEntryRow(dupRows[0]);
+    }
+  }
 
   const cleanCounter = String(counter_name || '').trim();
   if (!cleanCounter) throw new Error('Nama petugas wajib diisi.');
@@ -177,6 +194,7 @@ export async function createSoEntry({
 
   const nowIso = new Date().toISOString();
   const payload = {
+    ...(cleanClientId ? { client_id: cleanClientId } : {}),
     sheet: sheetDef.key,
     warehouse_code: wh.code,
     location_id: wh.locationId,
@@ -333,17 +351,22 @@ export function aggregateSoRecap(entries = []) {
 
 export async function pushEntryToGoogleSheet(webhookUrl, entry) {
   if (!webhookUrl) return false;
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), 7000);
   try {
     const res = await fetch(webhookUrl, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ action: 'append_entry', entry }),
-      redirect: 'follow'
+      redirect: 'follow',
+      signal: controller.signal
     });
     return res.ok;
   } catch (err) {
     console.warn('[StockOpname] Google Sheet append warning:', err.message);
     return false;
+  } finally {
+    clearTimeout(timer);
   }
 }
 

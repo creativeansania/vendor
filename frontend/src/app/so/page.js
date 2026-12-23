@@ -21,7 +21,9 @@ import {
   ChevronLeft,
   ChevronRight,
   Minus,
-  Plus
+  Plus,
+  WifiOff,
+  Clock
 } from 'lucide-react';
 import ThemeToggle from '@/components/ThemeToggle';
 import {
@@ -104,6 +106,62 @@ function formatTimeWib(iso) {
   }).format(d);
 }
 
+const OFFLINE_QUEUE_KEY = 'kss_so_offline_queue_v1';
+const CATALOG_STORAGE_PREFIX = 'kss_so_catalog_v1_';
+const LOCAL_CATALOG_TTL_MS = 12 * 60 * 60 * 1000; // 12 hours
+
+function readOfflineQueue() {
+  try {
+    const raw = localStorage.getItem(OFFLINE_QUEUE_KEY);
+    const arr = raw ? JSON.parse(raw) : [];
+    return Array.isArray(arr) ? arr : [];
+  } catch {
+    return [];
+  }
+}
+
+function writeOfflineQueue(arr) {
+  try {
+    localStorage.setItem(OFFLINE_QUEUE_KEY, JSON.stringify(arr || []));
+  } catch {}
+}
+
+function readLocalCatalog(sheet) {
+  try {
+    const raw = localStorage.getItem(`${CATALOG_STORAGE_PREFIX}${sheet}`);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw);
+    if (!parsed || !Array.isArray(parsed.items)) return null;
+    return parsed;
+  } catch {
+    return null;
+  }
+}
+
+function writeLocalCatalog(sheet, items) {
+  try {
+    localStorage.setItem(
+      `${CATALOG_STORAGE_PREFIX}${sheet}`,
+      JSON.stringify({ ts: Date.now(), items })
+    );
+  } catch {}
+}
+
+function filterProductsLocally(items, query, limit = 40) {
+  const tokens = String(query || '').trim().toLowerCase().split(/\s+/).filter(Boolean);
+  if (tokens.length === 0) return items.slice(0, limit);
+  return items
+    .filter((p) => {
+      const hay = `${p.sku || ''} ${p.display_name || ''}`.toLowerCase();
+      return tokens.every((t) => hay.includes(t));
+    })
+    .slice(0, limit);
+}
+
+function generateClientId() {
+  return `so_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
+}
+
 export default function StockOpnameInputPage() {
   const [counterName, setCounterName] = useState('');
   const [warehouseCode, setWarehouseCode] = useState('WHGB');
@@ -141,6 +199,13 @@ export default function StockOpnameInputPage() {
   const [syncingSheet, setSyncingSheet] = useState(false);
   const [sheetConnected, setSheetConnected] = useState(false);
   const [sheetViewUrl, setSheetViewUrl] = useState('');
+
+  // Offline-first state
+  const [isOnline, setIsOnline] = useState(true);
+  const [offlineQueue, setOfflineQueue] = useState([]);
+  const [flushingQueue, setFlushingQueue] = useState(false);
+  const [usingOfflineCatalog, setUsingOfflineCatalog] = useState(false);
+  const flushingRef = useRef(false);
 
   // Floating toast notification
   const [toast, setToast] = useState(null);
@@ -192,9 +257,12 @@ export default function StockOpnameInputPage() {
     }
   };
 
-  // Restore saved counter name & warehouse from localStorage
+  // Restore saved counter name, warehouse & offline queue from localStorage + track online/offline
   useEffect(() => {
     try {
+      setIsOnline(typeof navigator !== 'undefined' ? navigator.onLine !== false : true);
+      setOfflineQueue(readOfflineQueue());
+
       const savedName = localStorage.getItem('kss_so_counter_name') || '';
       const savedWh = localStorage.getItem('kss_so_warehouse') || 'WHGB';
       if (savedName) setCounterName(savedName);
@@ -293,14 +361,68 @@ export default function StockOpnameInputPage() {
     };
   }, [isLotTrackedProduct, selectedProduct?.id, warehouseCode]);
 
-  // Fetch products for current sheet + searchQuery (debounced)
+  // Fetch products for current sheet + searchQuery (with localStorage offline cache for 9 main sheets!)
   useEffect(() => {
     if (sheetDef.manualOnly || isManual) {
       setProducts([]);
+      setUsingOfflineCatalog(false);
       return;
     }
 
     let cancelled = false;
+
+    // 1. For the 9 cacheable sheets (TESTING, GREIGE, 7 FG): instant local filter + background refresh
+    if (!sheetDef.serverSearchOnly) {
+      const cached = readLocalCatalog(activeSheet);
+      if (cached && cached.items.length > 0) {
+        setProducts(filterProductsLocally(cached.items, searchQuery, 40));
+        setUsingOfflineCatalog(!isOnline);
+        if (Date.now() - cached.ts < LOCAL_CATALOG_TTL_MS || !isOnline) {
+          setLoadingProducts(false);
+          return;
+        }
+      }
+
+      if (!isOnline) {
+        setUsingOfflineCatalog(true);
+        setLoadingProducts(false);
+        return;
+      }
+
+      setLoadingProducts(!cached);
+      fetch(`/api/stock-opname/products?sheet=${encodeURIComponent(activeSheet)}&all=1`, { cache: 'no-store' })
+        .then((r) => r.json())
+        .then((json) => {
+          if (!cancelled && json.success && Array.isArray(json.products)) {
+            writeLocalCatalog(activeSheet, json.products);
+            setProducts(filterProductsLocally(json.products, searchQuery, 40));
+            setUsingOfflineCatalog(false);
+          }
+        })
+        .catch(() => {
+          if (!cancelled && cached?.items?.length) {
+            setProducts(filterProductsLocally(cached.items, searchQuery, 40));
+            setUsingOfflineCatalog(true);
+          }
+        })
+        .finally(() => {
+          if (!cancelled) setLoadingProducts(false);
+        });
+
+      return () => {
+        cancelled = true;
+      };
+    }
+
+    // 2. For large server-searched sheets (KAIN 30k, LAINNYA 22k): live search + fallback cache when offline
+    if (!isOnline) {
+      const fallback = readLocalCatalog(activeSheet);
+      setProducts(fallback ? filterProductsLocally(fallback.items, searchQuery, 40) : []);
+      setUsingOfflineCatalog(true);
+      setLoadingProducts(false);
+      return;
+    }
+
     const timer = setTimeout(async () => {
       setLoadingProducts(true);
       try {
@@ -312,23 +434,35 @@ export default function StockOpnameInputPage() {
         const res = await fetch(`/api/stock-opname/products?${qs.toString()}`, { cache: 'no-store' });
         const json = await res.json();
         if (!cancelled && json.success) {
-          setProducts(json.products || []);
+          const list = json.products || [];
+          setProducts(list);
+          setUsingOfflineCatalog(false);
+          if (list.length > 0) writeLocalCatalog(activeSheet, list);
         }
-      } catch (err) {
-        if (!cancelled) console.warn('Gagal cari produk:', err);
+      } catch {
+        if (!cancelled) {
+          const fallback = readLocalCatalog(activeSheet);
+          if (fallback?.items?.length) {
+            setProducts(filterProductsLocally(fallback.items, searchQuery, 40));
+            setUsingOfflineCatalog(true);
+          }
+        }
       } finally {
         if (!cancelled) setLoadingProducts(false);
       }
-    }, 240);
+    }, 280);
 
     return () => {
       cancelled = true;
       clearTimeout(timer);
     };
-  }, [activeSheet, searchQuery, isManual, sheetDef.manualOnly]);
+  }, [activeSheet, searchQuery, isManual, sheetDef.manualOnly, sheetDef.serverSearchOnly, isOnline]);
 
   // Fetch recent entries for activeSheet & warehouseCode
   const loadEntries = useCallback(async () => {
+    if (typeof navigator !== 'undefined' && navigator.onLine === false) {
+      return;
+    }
     setLoadingEntries(true);
     try {
       const qs = new URLSearchParams({
@@ -356,6 +490,131 @@ export default function StockOpnameInputPage() {
   useEffect(() => {
     loadEntries();
   }, [loadEntries]);
+
+  // Background uploader for Offline Queue (with 10s timeout + idempotent client_id)
+  const flushOfflineQueue = useCallback(
+    async ({ silent = false } = {}) => {
+      if (flushingRef.current) return { sent: 0, failed: 0 };
+      const currentQueue = readOfflineQueue();
+      if (currentQueue.length === 0) {
+        setOfflineQueue([]);
+        return { sent: 0, failed: 0 };
+      }
+      if (typeof navigator !== 'undefined' && navigator.onLine === false) {
+        if (!silent) showToast('Masih offline — data tetap aman di antrian HP.', 'warning');
+        return { sent: 0, failed: currentQueue.length };
+      }
+
+      flushingRef.current = true;
+      setFlushingQueue(true);
+      let sentCount = 0;
+      let syncedSheetsCount = 0;
+      let remaining = [...currentQueue];
+
+      try {
+        for (const item of currentQueue) {
+          const controller = new AbortController();
+          const timer = setTimeout(() => controller.abort(), 10000);
+          try {
+            const res = await fetch('/api/stock-opname/entries', {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify(item.payload),
+              signal: controller.signal
+            });
+            clearTimeout(timer);
+            const json = await res.json().catch(() => ({}));
+            if (res.ok && json.success) {
+              sentCount += 1;
+              if (json.entry?.sheet_synced) syncedSheetsCount += 1;
+              remaining = remaining.filter((q) => q.client_id !== item.client_id);
+              writeOfflineQueue(remaining);
+              setOfflineQueue(remaining);
+            } else if (res.status >= 400 && res.status < 500) {
+              // Validation error — drop invalid item so queue doesn't get stuck forever
+              remaining = remaining.filter((q) => q.client_id !== item.client_id);
+              writeOfflineQueue(remaining);
+              setOfflineQueue(remaining);
+            } else {
+              break; // Server error — retry later
+            }
+          } catch {
+            clearTimeout(timer);
+            break; // Network error or timeout — stop flushing and keep remaining safely in queue
+          }
+        }
+      } finally {
+        flushingRef.current = false;
+        setFlushingQueue(false);
+      }
+
+      if (sentCount > 0) {
+        await loadEntries();
+        if (!silent) {
+          if (syncedSheetsCount === sentCount) {
+            showToast(
+              `${sentCount} input antrian berhasil terkirim & masuk Google Sheets!`,
+              'success'
+            );
+          } else {
+            showToast(
+              `${sentCount} input antrian terkirim ke server (${syncedSheetsCount}/${sentCount} masuk Sheets — klik Sync Sheets).`,
+              'warning'
+            );
+          }
+        }
+      } else if (!silent && remaining.length > 0) {
+        showToast(`Sinyal masih lemah (${remaining.length} input tetap aman di antrian HP).`, 'warning');
+      }
+
+      return { sent: sentCount, failed: remaining.length };
+    },
+    [loadEntries, showToast]
+  );
+
+  // Listen to browser online/offline events + periodic 25s retry while queue has pending items
+  useEffect(() => {
+    const handleOnline = () => {
+      setIsOnline(true);
+      const q = readOfflineQueue();
+      if (q.length > 0) {
+        flushOfflineQueue({ silent: false });
+      } else {
+        loadEntries();
+      }
+    };
+    const handleOffline = () => {
+      setIsOnline(false);
+      showToast('Koneksi terputus — input tetap bisa lanjut & masuk antrian HP.', 'warning');
+    };
+    window.addEventListener('online', handleOnline);
+    window.addEventListener('offline', handleOffline);
+
+    const interval = setInterval(() => {
+      if (navigator.onLine !== false && readOfflineQueue().length > 0) {
+        flushOfflineQueue({ silent: false });
+      }
+    }, 25000);
+
+    // Flush any leftover offline items from previous session on load
+    if (typeof navigator !== 'undefined' && navigator.onLine !== false && readOfflineQueue().length > 0) {
+      flushOfflineQueue({ silent: false });
+    }
+
+    return () => {
+      window.removeEventListener('online', handleOnline);
+      window.removeEventListener('offline', handleOffline);
+      clearInterval(interval);
+    };
+  }, [flushOfflineQueue, loadEntries, showToast]);
+
+  const handleRemoveQueuedItem = (clientId) => {
+    if (!window.confirm('Batalkan input yang masih menunggu sinyal ini?')) return;
+    const next = readOfflineQueue().filter((q) => q.client_id !== clientId);
+    writeOfflineQueue(next);
+    setOfflineQueue(next);
+    showToast('Antrian input dibatalkan.', 'warning');
+  };
 
   const handleSubmit = async (e) => {
     e.preventDefault();
@@ -398,36 +657,78 @@ export default function StockOpnameInputPage() {
       : trimmedNote;
 
     const effectiveLotName = lotName.trim() || (isLotTrackedProduct ? DEFAULT_SO_LOT : '');
+    const clientId = generateClientId();
+    const rollLabel = parsed.rolls.length > 1 ? ` (${parsed.rolls.length} roll)` : '';
 
+    const payload = {
+      client_id: clientId,
+      sheet: activeSheet,
+      warehouse_code: warehouseCode,
+      counter_name: counterName.trim(),
+      is_manual: useManual,
+      odoo_product_id: useManual ? null : selectedProduct.id,
+      sku: useManual ? 'MANUAL' : selectedProduct.sku || '',
+      product_name: useManual ? manualName.trim() : selectedProduct.display_name,
+      lot_name: effectiveLotName,
+      qty: parsed.total,
+      rolls: finalRolls,
+      uom: activeUom,
+      area_note: combinedAreaNote
+    };
+
+    // 1. Immediately reset form & enqueue locally so counter is NEVER blocked in a concrete warehouse!
+    const queueItem = {
+      client_id: clientId,
+      created_at: new Date().toISOString(),
+      payload
+    };
+    const nextQueue = [queueItem, ...readOfflineQueue()];
+    writeOfflineQueue(nextQueue);
+    setOfflineQueue(nextQueue);
+
+    setQty('');
+    setLotName('');
+    if (useManual) setManualName('');
+
+    // If explicitly offline, inform immediately and return
+    if (typeof navigator !== 'undefined' && navigator.onLine === false) {
+      showToast(
+        `Disimpan di antrian HP (offline): ${formatNum(payload.qty)} ${payload.uom}${rollLabel} — otomatis terkirim saat ada sinyal.`,
+        'warning'
+      );
+      return;
+    }
+
+    // 2. Online: try immediate upload with 10s timeout (fallback seamlessly to offline queue if slow/dropped!)
     setSubmitting(true);
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 10000);
     try {
-      const payload = {
-        sheet: activeSheet,
-        warehouse_code: warehouseCode,
-        counter_name: counterName.trim(),
-        is_manual: useManual,
-        odoo_product_id: useManual ? null : selectedProduct.id,
-        sku: useManual ? 'MANUAL' : selectedProduct.sku || '',
-        product_name: useManual ? manualName.trim() : selectedProduct.display_name,
-        lot_name: effectiveLotName,
-        qty: parsed.total,
-        rolls: finalRolls,
-        uom: activeUom,
-        area_note: combinedAreaNote
-      };
-
       const res = await fetch('/api/stock-opname/entries', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(payload)
+        body: JSON.stringify(payload),
+        signal: controller.signal
       });
+      clearTimeout(timer);
       const json = await res.json();
       if (!res.ok || !json.success) {
-        throw new Error(json.message || 'Gagal menyimpan input SO.');
+        if (res.status >= 400 && res.status < 500) {
+          // Validation error — remove from queue and show error
+          const cleaned = readOfflineQueue().filter((q) => q.client_id !== clientId);
+          writeOfflineQueue(cleaned);
+          setOfflineQueue(cleaned);
+          throw new Error(json.message || 'Gagal menyimpan input SO.');
+        }
+        throw new Error('SERVER_RETRY');
       }
 
+      // Remove from local offline queue on success
+      const cleaned = readOfflineQueue().filter((q) => q.client_id !== clientId);
+      writeOfflineQueue(cleaned);
+      setOfflineQueue(cleaned);
+
       const saved = json.entry;
-      const rollLabel = parsed.rolls.length > 1 ? ` (${parsed.rolls.length} roll)` : '';
       if (saved.sheet_synced) {
         showToast(
           `Berhasil tersimpan & masuk Google Sheets: ${formatNum(saved.qty)} ${saved.uom}${rollLabel}`,
@@ -440,12 +741,17 @@ export default function StockOpnameInputPage() {
         );
       }
 
-      setQty('');
-      setLotName('');
-      if (useManual) setManualName('');
       await loadEntries();
     } catch (err) {
-      showToast(err.message, 'error');
+      clearTimeout(timer);
+      if (err.name === 'AbortError' || err.message === 'SERVER_RETRY' || err.message?.includes('fetch')) {
+        showToast(
+          `Sinyal lemah/putus — ${formatNum(payload.qty)} ${payload.uom}${rollLabel} aman di antrian HP & otomatis terkirim saat ada sinyal.`,
+          'warning'
+        );
+      } else {
+        showToast(err.message, 'error');
+      }
     } finally {
       setSubmitting(false);
     }
@@ -483,15 +789,48 @@ export default function StockOpnameInputPage() {
     }
   };
 
+  const pendingForCurrentView = useMemo(() => {
+    return offlineQueue
+      .filter(
+        (q) =>
+          q.payload?.sheet === activeSheet &&
+          q.payload?.warehouse_code === warehouseCode
+      )
+      .map((q) => ({
+        id: q.client_id,
+        client_id: q.client_id,
+        pending_offline: true,
+        sheet: q.payload.sheet,
+        warehouse_code: q.payload.warehouse_code,
+        counter_name: q.payload.counter_name,
+        is_manual: Boolean(q.payload.is_manual),
+        sku: q.payload.sku || '',
+        product_name: q.payload.product_name,
+        lot_name: q.payload.lot_name || '',
+        qty: Number(q.payload.qty || 0),
+        roll_count: Array.isArray(q.payload.rolls) ? q.payload.rolls.length : 0,
+        uom: q.payload.uom || 'pcs',
+        area_note: q.payload.area_note || '',
+        sheet_synced: false,
+        created_at: q.created_at
+      }));
+  }, [offlineQueue, activeSheet, warehouseCode]);
+
+  const combinedEntries = useMemo(() => {
+    const serverClientIds = new Set(entries.map((e) => e.client_id).filter(Boolean));
+    const uniquePending = pendingForCurrentView.filter((p) => !serverClientIds.has(p.client_id));
+    return [...uniquePending, ...entries];
+  }, [pendingForCurrentView, entries]);
+
   const filteredEntries = useMemo(() => {
     const q = historySearch.trim().toLowerCase();
-    if (!q) return entries;
+    if (!q) return combinedEntries;
     const tokens = q.split(/\s+/).filter(Boolean);
-    return entries.filter((e) => {
+    return combinedEntries.filter((e) => {
       const hay = `${e.sku || ''} ${e.product_name || ''} ${e.counter_name || ''} ${e.lot_name || ''} ${e.area_note || ''}`.toLowerCase();
       return tokens.every((t) => hay.includes(t));
     });
-  }, [entries, historySearch]);
+  }, [combinedEntries, historySearch]);
 
   const historyTotalPages = Math.max(1, Math.ceil(filteredEntries.length / HISTORY_PAGE_SIZE));
   const safeHistoryPage = Math.min(historyPage, historyTotalPages);
@@ -523,21 +862,40 @@ export default function StockOpnameInputPage() {
                   <div className="so-brand-sub">
                     <span>Multi-petugas</span>
                     <span>•</span>
-                    <span style={{ display: 'inline-flex', alignItems: 'center', gap: '4px', color: sheetConnected ? 'var(--status-emerald)' : 'var(--text-muted)' }}>
-                      {sheetConnected && <span className="so-status-dot" />}
-                      {sheetConnected ? 'Terhubung Sheets' : 'Mode Sistem'}
-                    </span>
+                    {!isOnline ? (
+                      <span style={{ display: 'inline-flex', alignItems: 'center', gap: '4px', color: 'var(--so-amber)', fontWeight: 600 }}>
+                        <WifiOff size={11} />
+                        Offline (Antri di HP)
+                      </span>
+                    ) : (
+                      <span style={{ display: 'inline-flex', alignItems: 'center', gap: '4px', color: sheetConnected ? 'var(--so-green)' : 'var(--so-text-muted)' }}>
+                        {sheetConnected && <span className="so-status-dot" />}
+                        {sheetConnected ? 'Terhubung Sheets' : 'Online'}
+                      </span>
+                    )}
                   </div>
                 </div>
               </div>
 
               <div className="so-header-actions">
                 <ThemeToggle />
+                {offlineQueue.length > 0 && (
+                  <button
+                    type="button"
+                    onClick={() => flushOfflineQueue({ silent: false })}
+                    disabled={flushingQueue}
+                    className="so-offline-pill"
+                    title="Klik untuk kirim semua antrian offline sekarang"
+                  >
+                    <Clock size={13} className={flushingQueue ? 'so-spin' : ''} />
+                    <span>{flushingQueue ? 'Mengirim...' : `${offlineQueue.length} antri`}</span>
+                  </button>
+                )}
                 {sheetConnected && (
                   <button
                     type="button"
                     onClick={handleFullSyncSheet}
-                    disabled={syncingSheet}
+                    disabled={syncingSheet || !isOnline}
                     className="so-sync-btn"
                     title="Sync semua 11 tab & tab REKAP ke Google Sheets"
                   >
@@ -841,6 +1199,11 @@ export default function StockOpnameInputPage() {
                     </div>
 
                     <div className="so-product-list">
+                      {usingOfflineCatalog && (
+                        <div style={{ padding: '6px 14px', fontSize: '11px', fontWeight: 600, background: 'var(--so-amber-bg)', color: 'var(--so-amber)', borderBottom: '1px solid var(--so-amber-border)' }}>
+                          Mode Offline — menampilkan katalog cache di HP (atau gunakan Tulis Manual)
+                        </div>
+                      )}
                       {loadingProducts ? (
                         <div style={{ padding: '20px', textAlign: 'center', fontSize: '12px', color: 'var(--text-muted)' }}>
                           Mencari produk di Odoo...
@@ -1076,37 +1439,27 @@ export default function StockOpnameInputPage() {
                     {!parsedQty.empty && parsedQty.valid && (
                       <div
                         style={{
-                          padding: '8px 10px',
+                          padding: '9px 10px',
                           borderRadius: '10px',
-                          background: 'var(--bg-card-subtle)',
-                          border: '1px solid var(--border-default)',
+                          background: 'var(--so-list-bg)',
+                          border: '1px solid var(--so-border)',
                           display: 'flex',
                           flexWrap: 'wrap',
                           alignItems: 'center',
-                          gap: '5px',
+                          gap: '6px',
                           fontSize: '11.5px'
                         }}
                       >
-                        <span style={{ fontWeight: 700, color: 'var(--text-secondary)' }}>
+                        <span style={{ fontWeight: 700, color: 'var(--so-text-2)' }}>
                           {parsedQty.rolls.length} roll:
                         </span>
                         {parsedQty.rolls.map((r, idx) => (
-                          <span
-                            key={`${idx}-${r}`}
-                            style={{
-                              padding: '2px 7px',
-                              borderRadius: '6px',
-                              background: 'var(--so-surface)',
-                              color: 'var(--so-text)',
-                              border: '1px solid var(--so-border-strong)',
-                              fontWeight: 700,
-                              fontVariantNumeric: 'tabular-nums'
-                            }}
-                          >
-                            #{idx + 1}: {r}
+                          <span key={`${idx}-${r}`} className="so-roll-chip">
+                            <span className="so-roll-idx">#{idx + 1}</span>
+                            <span className="so-roll-val">{r}</span>
                           </span>
                         ))}
-                        <span style={{ marginLeft: 'auto', fontWeight: 800, color: 'var(--status-emerald)' }}>
+                        <span style={{ marginLeft: 'auto', fontWeight: 800, color: 'var(--so-green)' }}>
                           Total: {formatNum(parsedQty.total)} {activeUom}
                         </span>
                       </div>
@@ -1369,11 +1722,30 @@ export default function StockOpnameInputPage() {
                           </div>
 
                           <div style={{ textAlign: 'right', flexShrink: 0 }}>
-                            <div style={{ fontSize: '16px', fontWeight: 800, color: 'var(--text-primary)', fontVariantNumeric: 'tabular-nums', lineHeight: 1.2 }}>
+                            <div style={{ fontSize: '16px', fontWeight: 800, color: 'var(--so-text)', fontVariantNumeric: 'tabular-nums', lineHeight: 1.2 }}>
                               {formatNum(e.qty)}{' '}
-                              <span style={{ fontSize: '11px', fontWeight: 600, color: 'var(--text-muted)' }}>{e.uom}</span>
+                              <span style={{ fontSize: '11px', fontWeight: 600, color: 'var(--so-text-muted)' }}>{e.uom}</span>
                             </div>
-                            {e.sheet_synced && (
+                            {e.pending_offline ? (
+                              <span
+                                style={{
+                                  display: 'inline-flex',
+                                  alignItems: 'center',
+                                  gap: '3px',
+                                  marginTop: '4px',
+                                  padding: '1px 7px',
+                                  borderRadius: '999px',
+                                  fontSize: '10px',
+                                  fontWeight: 700,
+                                  background: 'var(--so-amber-bg)',
+                                  color: 'var(--so-amber)',
+                                  border: '1px solid var(--so-amber-border)'
+                                }}
+                              >
+                                <Clock size={10} />
+                                Menunggu sinyal
+                              </span>
+                            ) : e.sheet_synced ? (
                               <span
                                 style={{
                                   display: 'inline-block',
@@ -1382,19 +1754,61 @@ export default function StockOpnameInputPage() {
                                   borderRadius: '999px',
                                   fontSize: '10px',
                                   fontWeight: 700,
-                                  background: 'var(--status-emerald-bg)',
-                                  color: 'var(--status-emerald)',
-                                  border: '1px solid var(--status-emerald-border)'
+                                  background: 'var(--so-green-bg)',
+                                  color: 'var(--so-green)',
+                                  border: '1px solid var(--so-green-border)'
                                 }}
                               >
                                 ✓ Sheets
                               </span>
-                            )}
+                            ) : null}
                           </div>
                         </div>
 
                         {/* Inline Edit or Compact Action Row */}
-                        {isEditing ? (
+                        {e.pending_offline ? (
+                          <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '10px', marginTop: '8px', paddingTop: '8px', borderTop: '1px solid var(--so-border)' }}>
+                            <button
+                              type="button"
+                              onClick={() => flushOfflineQueue({ silent: false })}
+                              disabled={flushingQueue}
+                              style={{
+                                display: 'inline-flex',
+                                alignItems: 'center',
+                                gap: '4px',
+                                fontSize: '11.5px',
+                                fontWeight: 600,
+                                color: 'var(--so-amber)',
+                                background: 'transparent',
+                                border: 'none',
+                                padding: '2px 0',
+                                cursor: 'pointer'
+                              }}
+                            >
+                              <RefreshCw size={12} className={flushingQueue ? 'so-spin' : ''} />
+                              Kirim Sekarang
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => handleRemoveQueuedItem(e.client_id)}
+                              style={{
+                                display: 'inline-flex',
+                                alignItems: 'center',
+                                gap: '4px',
+                                fontSize: '11.5px',
+                                fontWeight: 600,
+                                color: 'var(--so-red)',
+                                background: 'transparent',
+                                border: 'none',
+                                padding: '2px 0',
+                                cursor: 'pointer'
+                              }}
+                            >
+                              <Trash2 size={12} />
+                              Batalkan
+                            </button>
+                          </div>
+                        ) : isEditing ? (
                           <div style={{ display: 'flex', alignItems: 'center', gap: '6px', marginTop: '10px', paddingTop: '10px', borderTop: '1px solid var(--border-subtle)', flexWrap: 'wrap' }}>
                             <input
                               type="number"
