@@ -7,6 +7,7 @@ import {
   FileSpreadsheet,
   Download,
   RefreshCw,
+  UploadCloud,
   CheckCircle2,
   AlertTriangle,
   ExternalLink,
@@ -22,6 +23,7 @@ import {
   SO_WAREHOUSES,
   SO_SHEETS
 } from '@/lib/services/stockOpname/stockOpnameConfig';
+import '../so.css';
 
 function formatNum(val) {
   if (val === null || val === undefined) return '—';
@@ -50,11 +52,12 @@ export default function StockOpnameRecapPage() {
   const [totalEntries, setTotalEntries] = useState(0);
   const [loading, setLoading] = useState(true);
 
-  // Google Sheets status (Sync Sheets berada di halaman /so)
+  // Google Sheets status (Sync Sheets tersedia di /so DAN /so/rekap)
   const [sheetConnected, setSheetConnected] = useState(false);
   const [sheetViewUrl, setSheetViewUrl] = useState('');
   const [refSheetConnected, setRefSheetConnected] = useState(false);
   const [refSheetMeta, setRefSheetMeta] = useState(null);
+  const [syncingSheet, setSyncingSheet] = useState(false);
 
   // Selectable Odoo Physical Inventory Upload (All Sheets)
   const [selectedKeys, setSelectedKeys] = useState([]);
@@ -170,6 +173,27 @@ export default function StockOpnameRecapPage() {
     }
   };
 
+  const handleFullSyncSheet = async () => {
+    setSyncingSheet(true);
+    try {
+      const res = await fetch('/api/stock-opname/recap', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ action: 'full_sync_sheet' })
+      });
+      const json = await res.json();
+      if (!res.ok || !json.success) throw new Error(json.message);
+      showToast(
+        `Sync Google Sheets berhasil: ${json.synced_entries} baris & ${json.synced_recaps} rekap (${json.sheets?.length || 11} tab)`,
+        'success'
+      );
+    } catch (err) {
+      showToast(`Gagal sync Google Sheets: ${err.message}`, 'error');
+    } finally {
+      setSyncingSheet(false);
+    }
+  };
+
   const handleExportCsv = () => {
     const headers = [
       'Sheet',
@@ -269,8 +293,8 @@ export default function StockOpnameRecapPage() {
   const canZeroWholeSheet = Boolean(filterWarehouse && filterSheet);
 
   return (
-    <div style={{ minHeight: '100vh', background: 'var(--bg-canvas)', color: 'var(--text-primary)', paddingBottom: '48px' }}>
-      <header style={{ position: 'sticky', top: 0, zIndex: 50, background: 'var(--bg-card)', borderBottom: '1px solid var(--border-default)', padding: '10px 16px' }}>
+    <div className="so-viewport" style={{ paddingBottom: '48px' }}>
+      <header className="so-header" style={{ padding: '10px 16px' }}>
         <div style={{ maxWidth: '1160px', margin: '0 auto', display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '10px', flexWrap: 'wrap' }}>
           <div style={{ display: 'flex', alignItems: 'center', gap: '10px' }}>
             <Link
@@ -279,11 +303,11 @@ export default function StockOpnameRecapPage() {
                 display: 'inline-flex',
                 alignItems: 'center',
                 gap: '5px',
-                padding: '8px 11px',
-                borderRadius: '10px',
-                border: '1px solid var(--border-default)',
-                background: 'var(--bg-card-subtle)',
-                color: 'var(--text-secondary)',
+                padding: '7px 11px',
+                borderRadius: '9px',
+                border: '1px solid var(--so-border-strong)',
+                background: 'var(--so-surface-subtle)',
+                color: 'var(--so-text)',
                 fontSize: '0.78rem',
                 fontWeight: 600,
                 textDecoration: 'none'
@@ -293,10 +317,10 @@ export default function StockOpnameRecapPage() {
               <span>Input SO</span>
             </Link>
             <div>
-              <h1 style={{ margin: 0, fontSize: '1rem', fontWeight: 800, color: 'var(--text-primary)' }}>
+              <h1 style={{ margin: 0, fontSize: '1rem', fontWeight: 700, color: 'var(--so-text)' }}>
                 Rekap Stock Opname
               </h1>
-              <div style={{ fontSize: '0.73rem', color: 'var(--text-muted)' }}>
+              <div style={{ fontSize: '0.73rem', color: 'var(--so-text-muted)' }}>
                 {totalEntries} total input parsial · {recaps.length} item unik terakumulasi
               </div>
             </div>
@@ -313,11 +337,11 @@ export default function StockOpnameRecapPage() {
                   display: 'inline-flex',
                   alignItems: 'center',
                   gap: '5px',
-                  padding: '8px 12px',
-                  borderRadius: '10px',
-                  border: '1px solid var(--status-emerald-border)',
-                  background: 'var(--status-emerald-bg)',
-                  color: 'var(--status-emerald)',
+                  padding: '7px 11px',
+                  borderRadius: '9px',
+                  border: '1px solid var(--so-green-border)',
+                  background: 'var(--so-green-bg)',
+                  color: 'var(--so-green)',
                   fontSize: '0.78rem',
                   fontWeight: 600,
                   textDecoration: 'none'
@@ -327,6 +351,17 @@ export default function StockOpnameRecapPage() {
                 <span>Buka Sheets</span>
               </a>
             )}
+            {sheetConnected && (
+              <button
+                type="button"
+                onClick={handleFullSyncSheet}
+                disabled={syncingSheet}
+                className="so-sync-btn"
+              >
+                <UploadCloud size={14} className={syncingSheet ? 'so-spin' : ''} />
+                <span>{syncingSheet ? 'Syncing...' : 'Sync Sheets'}</span>
+              </button>
+            )}
             <button
               type="button"
               onClick={handleExportCsv}
@@ -335,15 +370,16 @@ export default function StockOpnameRecapPage() {
                 display: 'inline-flex',
                 alignItems: 'center',
                 gap: '5px',
-                padding: '8px 12px',
-                borderRadius: '10px',
-                border: '1px solid var(--border-default)',
-                background: 'var(--bg-card-subtle)',
-                color: 'var(--text-secondary)',
+                height: '36px',
+                padding: '0 12px',
+                borderRadius: '9px',
+                border: '1px solid var(--so-border-strong)',
+                background: 'var(--so-surface)',
+                color: 'var(--so-text)',
                 fontSize: '0.78rem',
                 fontWeight: 600,
                 cursor: recaps.length === 0 ? 'not-allowed' : 'pointer',
-                opacity: recaps.length === 0 ? 0.55 : 1
+                opacity: recaps.length === 0 ? 0.5 : 1
               }}
             >
               <Download size={14} />
@@ -357,37 +393,37 @@ export default function StockOpnameRecapPage() {
                 display: 'inline-flex',
                 alignItems: 'center',
                 gap: '5px',
-                padding: '8px 12px',
-                borderRadius: '10px',
+                height: '36px',
+                padding: '0 12px',
+                borderRadius: '9px',
                 border: 'none',
-                background: '#4f46e5',
-                color: '#ffffff',
+                background: 'var(--so-accent-bg)',
+                color: 'var(--so-accent-text)',
                 fontSize: '0.78rem',
                 fontWeight: 600,
                 cursor: 'pointer'
               }}
             >
-              <RefreshCw size={14} />
+              <RefreshCw size={14} className={loading ? 'so-spin' : ''} />
               <span>Refresh</span>
             </button>
           </div>
         </div>
       </header>
 
-      <main style={{ maxWidth: '1160px', margin: '0 auto', padding: '16px', display: 'flex', flexDirection: 'column', gap: '16px' }}>
+      <main style={{ maxWidth: '1160px', margin: '0 auto', padding: '16px', display: 'flex', flexDirection: 'column', gap: '14px' }}>
         {/* Status Koneksi Google Spreadsheet */}
         <section
           style={{
-            background: 'var(--bg-card)',
-            border: '1px solid var(--border-default)',
-            borderRadius: '14px',
+            background: 'var(--so-surface)',
+            border: '1px solid var(--so-border)',
+            borderRadius: '12px',
             padding: '12px 16px',
             display: 'flex',
             alignItems: 'center',
             justifyContent: 'space-between',
             flexWrap: 'wrap',
-            gap: '10px',
-            boxShadow: 'var(--shadow-subtle)'
+            gap: '10px'
           }}
         >
           <div style={{ display: 'flex', alignItems: 'center', gap: '10px' }}>
@@ -395,24 +431,24 @@ export default function StockOpnameRecapPage() {
               style={{
                 width: '34px',
                 height: '34px',
-                borderRadius: '10px',
-                background: 'var(--status-emerald-bg)',
-                border: '1px solid var(--status-emerald-border)',
-                color: 'var(--status-emerald)',
+                borderRadius: '9px',
+                background: 'var(--so-green-bg)',
+                border: '1px solid var(--so-green-border)',
+                color: 'var(--so-green)',
                 display: 'flex',
                 alignItems: 'center',
                 justifyContent: 'center'
               }}
             >
-              <FileSpreadsheet size={18} />
+              <FileSpreadsheet size={17} />
             </div>
             <div>
-              <div style={{ fontSize: '0.86rem', fontWeight: 800, color: 'var(--text-primary)' }}>
+              <div style={{ fontSize: '0.85rem', fontWeight: 700, color: 'var(--so-text)' }}>
                 Google Spreadsheet {sheetConnected ? 'Terhubung Aktif' : 'Belum Terhubung'}
                 {refSheetConnected ? ' · Pembanding Sheet 2027 Aktif' : ''}
               </div>
-              <div style={{ fontSize: '0.73rem', color: 'var(--text-muted)' }}>
-                Pembandingan 3 arah: Total Fisik SO vs On Hand Odoo vs Sheet 2027. Tombol Sync Sheets tersedia di halaman Input SO (/so).
+              <div style={{ fontSize: '0.73rem', color: 'var(--so-text-muted)' }}>
+                Pembandingan 3 arah: Total Fisik SO vs On Hand Odoo vs Sheet 2027. Tombol Sync Sheets tersedia di /so maupun di sini.
                 {refSheetMeta ? ` (${formatNum(refSheetMeta.sku_count)} SKU dari ${refSheetMeta.tabs_scanned} tab Sheet 2027)` : ''}
               </div>
             </div>
@@ -422,14 +458,13 @@ export default function StockOpnameRecapPage() {
         {/* Panel Upload Pilihan ke Physical Inventory Odoo (Semua Sheet) */}
         <section
           style={{
-            background: 'var(--bg-card)',
-            border: '1px solid var(--status-indigo-border)',
-            borderRadius: '14px',
+            background: 'var(--so-surface)',
+            border: '1px solid var(--so-border)',
+            borderRadius: '12px',
             padding: '14px 16px',
             display: 'flex',
             flexDirection: 'column',
-            gap: '12px',
-            boxShadow: 'var(--shadow-subtle)'
+            gap: '12px'
           }}
         >
           <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: '8px' }}>
@@ -438,22 +473,21 @@ export default function StockOpnameRecapPage() {
                 style={{
                   width: '34px',
                   height: '34px',
-                  borderRadius: '10px',
-                  background: 'var(--status-indigo-bg)',
-                  border: '1px solid var(--status-indigo-border)',
-                  color: 'var(--status-indigo)',
+                  borderRadius: '9px',
+                  background: 'var(--so-accent-bg)',
+                  color: 'var(--so-accent-text)',
                   display: 'flex',
                   alignItems: 'center',
                   justifyContent: 'center'
                 }}
               >
-                <Database size={18} />
+                <Database size={17} />
               </div>
               <div>
-                <div style={{ fontSize: '0.9rem', fontWeight: 800, color: 'var(--text-primary)' }}>
+                <div style={{ fontSize: '0.88rem', fontWeight: 700, color: 'var(--so-text)' }}>
                   Upload ke Physical Inventory Odoo (Pilih Item di Tabel)
                 </div>
-                <div style={{ fontSize: '0.74rem', color: 'var(--text-muted)' }}>
+                <div style={{ fontSize: '0.74rem', color: 'var(--so-text-muted)' }}>
                   Centang produk pada tabel di bawah yang ingin dikirim ke Odoo. Bisa pilih sebagian atau semua item hasil filter.
                 </div>
               </div>
@@ -463,10 +497,10 @@ export default function StockOpnameRecapPage() {
               style={{
                 padding: '4px 10px',
                 borderRadius: '999px',
-                background: selectedKeys.length > 0 ? 'var(--status-indigo-bg)' : 'var(--bg-card-subtle)',
-                border: `1px solid ${selectedKeys.length > 0 ? 'var(--status-indigo-border)' : 'var(--border-default)'}`,
-                color: selectedKeys.length > 0 ? 'var(--status-indigo)' : 'var(--text-muted)',
-                fontSize: '0.75rem',
+                background: selectedKeys.length > 0 ? 'var(--so-accent-bg)' : 'var(--so-surface-subtle)',
+                border: `1px solid ${selectedKeys.length > 0 ? 'var(--so-accent-bg)' : 'var(--so-border-strong)'}`,
+                color: selectedKeys.length > 0 ? 'var(--so-accent-text)' : 'var(--so-text-muted)',
+                fontSize: '0.74rem',
                 fontWeight: 700
               }}
             >
@@ -475,7 +509,7 @@ export default function StockOpnameRecapPage() {
           </div>
 
           <div style={{ display: 'flex', flexDirection: 'column', gap: '6px' }}>
-            <label style={{ display: 'inline-flex', alignItems: 'center', gap: '6px', fontSize: '0.77rem', color: 'var(--text-secondary)', fontWeight: 600, cursor: 'pointer' }}>
+            <label style={{ display: 'inline-flex', alignItems: 'center', gap: '6px', fontSize: '0.77rem', color: 'var(--so-text-2)', fontWeight: 600, cursor: 'pointer' }}>
               <input
                 type="checkbox"
                 checked={zeroOtherLotsOnSelected}
@@ -490,7 +524,7 @@ export default function StockOpnameRecapPage() {
                 alignItems: 'center',
                 gap: '6px',
                 fontSize: '0.77rem',
-                color: canZeroWholeSheet ? 'var(--status-amber)' : 'var(--text-muted)',
+                color: canZeroWholeSheet ? 'var(--so-amber)' : 'var(--so-text-muted)',
                 fontWeight: 600,
                 cursor: canZeroWholeSheet ? 'pointer' : 'not-allowed',
                 opacity: canZeroWholeSheet ? 1 : 0.65
@@ -517,13 +551,13 @@ export default function StockOpnameRecapPage() {
                 flex: '1 1 220px',
                 padding: '9px 14px',
                 borderRadius: '9px',
-                border: '1px solid var(--status-indigo)',
-                background: 'var(--status-indigo-bg)',
-                color: 'var(--status-indigo)',
+                border: '1px solid var(--so-border-strong)',
+                background: 'var(--so-surface-subtle)',
+                color: 'var(--so-text)',
                 fontSize: '0.78rem',
                 fontWeight: 700,
                 cursor: pushingOdoo || (selectedKeys.length === 0 && !zeroUncountedInSheet) ? 'not-allowed' : 'pointer',
-                opacity: pushingOdoo || (selectedKeys.length === 0 && !zeroUncountedInSheet) ? 0.5 : 1
+                opacity: pushingOdoo || (selectedKeys.length === 0 && !zeroUncountedInSheet) ? 0.45 : 1
               }}
             >
               {pushingOdoo ? 'Memproses...' : '1. Isi Counted Odoo Saja (Review Dulu)'}
@@ -538,12 +572,12 @@ export default function StockOpnameRecapPage() {
                 padding: '9px 14px',
                 borderRadius: '9px',
                 border: 'none',
-                background: '#d97706',
-                color: '#ffffff',
+                background: 'var(--so-accent-bg)',
+                color: 'var(--so-accent-text)',
                 fontSize: '0.78rem',
                 fontWeight: 700,
                 cursor: pushingOdoo || (selectedKeys.length === 0 && !zeroUncountedInSheet) ? 'not-allowed' : 'pointer',
-                opacity: pushingOdoo || (selectedKeys.length === 0 && !zeroUncountedInSheet) ? 0.5 : 1
+                opacity: pushingOdoo || (selectedKeys.length === 0 && !zeroUncountedInSheet) ? 0.45 : 1
               }}
             >
               {pushingOdoo ? 'Memproses...' : '2. Isi Counted + Langsung Apply di Odoo'}
@@ -659,7 +693,7 @@ export default function StockOpnameRecapPage() {
                       cursor: 'pointer'
                     }}
                   >
-                    {allUploadableSelected ? <CheckSquare size={14} style={{ color: 'var(--status-indigo)' }} /> : <Square size={14} />}
+                    {allUploadableSelected ? <CheckSquare size={14} style={{ color: 'var(--so-text)' }} /> : <Square size={14} />}
                     <span>{allUploadableSelected ? 'Batal Pilih Semua' : `Pilih Semua (${uploadableRecaps.length})`}</span>
                   </button>
                 )}
@@ -799,8 +833,8 @@ export default function StockOpnameRecapPage() {
                         key={r.key}
                         onClick={() => canUpload && toggleSelectKey(r.key)}
                         style={{
-                          borderBottom: '1px solid var(--border-subtle)',
-                          background: checked ? 'var(--status-indigo-bg)' : 'transparent',
+                          borderBottom: '1px solid var(--so-border)',
+                          background: checked ? 'var(--so-list-bg)' : 'transparent',
                           cursor: canUpload ? 'pointer' : 'default'
                         }}
                       >
