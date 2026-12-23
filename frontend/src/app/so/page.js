@@ -5,7 +5,7 @@ import Link from 'next/link';
 import {
   ClipboardList,
   Search,
-  PlusCircle,
+  Save,
   CheckCircle2,
   AlertTriangle,
   Trash2,
@@ -17,18 +17,21 @@ import {
   RefreshCw,
   User,
   Warehouse,
-  Package,
   ChevronLeft,
-  ChevronRight
+  ChevronRight,
+  Minus,
+  Plus
 } from 'lucide-react';
 import ThemeToggle from '@/components/ThemeToggle';
 import {
   DEFAULT_SO_LOT,
   QUICK_SO_LOTS,
   SO_WAREHOUSES,
+  SO_WAREHOUSE_BY_CODE,
   SO_SHEETS,
   SO_SHEET_BY_KEY
 } from '@/lib/services/stockOpname/stockOpnameConfig';
+import './so.css';
 
 function formatNum(val) {
   const n = Number(val || 0);
@@ -79,6 +82,14 @@ function parseMultiRollQty(raw) {
   };
 }
 
+function extractGradeBadge(displayName = '') {
+  const upper = String(displayName).toUpperCase();
+  if (upper.includes('GRADE A')) return 'Grade A';
+  if (upper.includes('GRADE B')) return 'Grade B';
+  if (upper.includes('GRADE C')) return 'Grade C';
+  return '';
+}
+
 function formatTimeWib(iso) {
   if (!iso) return '-';
   const d = new Date(iso);
@@ -96,6 +107,11 @@ export default function StockOpnameInputPage() {
   const [counterName, setCounterName] = useState('');
   const [warehouseCode, setWarehouseCode] = useState('WHGB');
   const [activeSheet, setActiveSheet] = useState('TESTING');
+
+  // Session settings modal state
+  const [sessionModalOpen, setSessionModalOpen] = useState(false);
+  const [draftName, setDraftName] = useState('');
+  const [draftWarehouse, setDraftWarehouse] = useState('WHGB');
 
   // Product selection vs manual mode
   const [isManual, setIsManual] = useState(false);
@@ -123,7 +139,10 @@ export default function StockOpnameInputPage() {
   const [submitting, setSubmitting] = useState(false);
   const [sheetConnected, setSheetConnected] = useState(false);
   const [sheetViewUrl, setSheetViewUrl] = useState('');
-  const [feedback, setFeedback] = useState({ text: '', type: '' });
+
+  // Floating toast notification
+  const [toast, setToast] = useState(null);
+  const toastTimerRef = useRef(null);
 
   // Inline edit state
   const [editingId, setEditingId] = useState(null);
@@ -132,6 +151,7 @@ export default function StockOpnameInputPage() {
 
   const qtyInputRef = useRef(null);
   const sheetDef = SO_SHEET_BY_KEY[activeSheet] || SO_SHEETS[0];
+  const activeWh = SO_WAREHOUSE_BY_CODE[warehouseCode] || SO_WAREHOUSES[0];
   const activeUom = isManual || sheetDef.manualOnly ? manualUom : selectedProduct?.uom || sheetDef.defaultUom;
   const isRollMode =
     activeSheet === 'KAIN' ||
@@ -139,6 +159,75 @@ export default function StockOpnameInputPage() {
     ['yard', 'meter', 'roll', 'm', 'yd'].includes(String(activeUom || '').toLowerCase());
   const isLotTrackedProduct = !isManual && !sheetDef.manualOnly && selectedProduct?.tracking === 'lot';
   const parsedQty = parseMultiRollQty(qty);
+
+  const showToast = useCallback((text, type = 'success') => {
+    setToast({ text, type });
+    if (toastTimerRef.current) clearTimeout(toastTimerRef.current);
+    toastTimerRef.current = setTimeout(() => {
+      setToast(null);
+    }, 3200);
+  }, []);
+
+  // Restore saved counter name & warehouse from localStorage
+  useEffect(() => {
+    try {
+      const savedName = localStorage.getItem('kss_so_counter_name') || '';
+      const savedWh = localStorage.getItem('kss_so_warehouse') || 'WHGB';
+      if (savedName) setCounterName(savedName);
+      if (['WHGB', 'WHSX', 'WHRDM'].includes(savedWh)) {
+        setWarehouseCode(savedWh);
+      }
+      // Open session modal automatically only on first visit if name is empty
+      if (!savedName.trim()) {
+        setDraftName('');
+        setDraftWarehouse(['WHGB', 'WHSX', 'WHRDM'].includes(savedWh) ? savedWh : 'WHGB');
+        setSessionModalOpen(true);
+      }
+    } catch {}
+  }, []);
+
+  const openSessionModal = () => {
+    setDraftName(counterName);
+    setDraftWarehouse(warehouseCode);
+    setSessionModalOpen(true);
+  };
+
+  const handleSaveSession = (e) => {
+    e?.preventDefault?.();
+    const clean = draftName.trim();
+    if (!clean) {
+      showToast('Nama petugas wajib diisi.', 'error');
+      return;
+    }
+    setCounterName(clean);
+    setWarehouseCode(draftWarehouse);
+    try {
+      localStorage.setItem('kss_so_counter_name', clean);
+      localStorage.setItem('kss_so_warehouse', draftWarehouse);
+    } catch {}
+    setSessionModalOpen(false);
+    showToast(`Sesi aktif: ${clean} • ${draftWarehouse}`, 'success');
+  };
+
+  // Switch sheet
+  const handleSelectSheet = (key) => {
+    const def = SO_SHEET_BY_KEY[key];
+    setActiveSheet(key);
+    setSelectedProduct(null);
+    setSearchQuery('');
+    setLotName('');
+    setQty('');
+    setManualName('');
+    setManualUom(def?.defaultUom || 'pcs');
+    setIsManual(Boolean(def?.manualOnly));
+  };
+
+  // Stepper & quick-add helpers (for standard non-roll mode)
+  const adjustNumericQty = (delta) => {
+    const cur = Number(qty || 0);
+    const next = Math.max(0, Math.round((Number.isFinite(cur) ? cur + delta : Math.max(0, delta)) * 1000) / 1000);
+    setQty(next === 0 ? '' : String(next));
+  };
 
   // Fetch existing Odoo lots in this warehouse whenever a lot-tracked product is selected
   useEffect(() => {
@@ -165,45 +254,6 @@ export default function StockOpnameInputPage() {
       cancelled = true;
     };
   }, [isLotTrackedProduct, selectedProduct?.id, warehouseCode]);
-
-  // Restore saved counter name & warehouse from localStorage
-  useEffect(() => {
-    try {
-      const savedName = localStorage.getItem('kss_so_counter_name');
-      const savedWh = localStorage.getItem('kss_so_warehouse');
-      if (savedName) setCounterName(savedName);
-      if (savedWh && ['WHGB', 'WHSX', 'WHRDM'].includes(savedWh)) {
-        setWarehouseCode(savedWh);
-      }
-    } catch {}
-  }, []);
-
-  const handleCounterChange = (val) => {
-    setCounterName(val);
-    try {
-      localStorage.setItem('kss_so_counter_name', val);
-    } catch {}
-  };
-
-  const handleWarehouseChange = (code) => {
-    setWarehouseCode(code);
-    try {
-      localStorage.setItem('kss_so_warehouse', code);
-    } catch {}
-  };
-
-  // Switch sheet
-  const handleSelectSheet = (key) => {
-    const def = SO_SHEET_BY_KEY[key];
-    setActiveSheet(key);
-    setSelectedProduct(null);
-    setSearchQuery('');
-    setLotName('');
-    setQty('');
-    setManualName('');
-    setManualUom(def?.defaultUom || 'pcs');
-    setIsManual(Boolean(def?.manualOnly));
-  };
 
   // Fetch products for current sheet + searchQuery (debounced)
   useEffect(() => {
@@ -271,32 +321,31 @@ export default function StockOpnameInputPage() {
 
   const handleSubmit = async (e) => {
     e.preventDefault();
-    setFeedback({ text: '', type: '' });
 
     if (!counterName.trim()) {
-      setFeedback({ text: 'Isi Nama Petugas terlebih dahulu di bagian atas.', type: 'error' });
+      openSessionModal();
+      showToast('Isi Nama Petugas terlebih dahulu.', 'error');
       return;
     }
 
     const useManual = isManual || sheetDef.manualOnly;
     if (!useManual && !selectedProduct) {
-      setFeedback({ text: 'Pilih produk dari daftar pencarian (atau aktifkan mode Tulis Manual).', type: 'error' });
+      showToast('Pilih produk dari daftar pencarian (atau pindah ke Tulis Manual).', 'error');
       return;
     }
     if (useManual && !manualName.trim()) {
-      setFeedback({ text: 'Ketik Nama Produk & Variant pada kolom Tulis Manual.', type: 'error' });
+      showToast('Ketik Nama Produk & Varian pada kolom Tulis Manual.', 'error');
       return;
     }
 
     const parsed = parseMultiRollQty(qty);
     if (parsed.empty || !parsed.valid) {
-      setFeedback({
-        text:
-          parsed.invalidTokens.length > 0
-            ? `Format angka tidak valid: "${parsed.invalidTokens.join(', ')}". Pisah per roll pakai koma (,) dan desimal pakai titik (.), misal: 80.19, 75.5`
-            : 'Isi angka Qty yang valid.',
-        type: 'error'
-      });
+      showToast(
+        parsed.invalidTokens.length > 0
+          ? `Format tidak valid: "${parsed.invalidTokens.join(', ')}" — pisah roll pakai (,) desimal pakai (.)`
+          : 'Isi angka Qty yang valid.',
+        'error'
+      );
       return;
     }
 
@@ -340,19 +389,19 @@ export default function StockOpnameInputPage() {
       }
 
       const saved = json.entry;
-      setFeedback({
-        text: `Tersimpan: ${saved.product_name} = ${formatNum(saved.qty)} ${saved.uom}${
+      showToast(
+        `Tersimpan: ${formatNum(saved.qty)} ${saved.uom}${
           parsed.rolls.length > 1 ? ` (${parsed.rolls.length} roll)` : ''
-        } (${warehouseCode})${saved.sheet_synced ? ' · Terkirim ke Google Sheets' : ''}`,
-        type: 'success'
-      });
+        }${saved.sheet_synced ? ' · ✓ Sheets' : ''}`,
+        'success'
+      );
 
       setQty('');
       setLotName('');
       if (useManual) setManualName('');
       await loadEntries();
     } catch (err) {
-      setFeedback({ text: err.message, type: 'error' });
+      showToast(err.message, 'error');
     } finally {
       setSubmitting(false);
     }
@@ -368,10 +417,10 @@ export default function StockOpnameInputPage() {
       const json = await res.json();
       if (!res.ok || !json.success) throw new Error(json.message);
       setEditingId(null);
-      setFeedback({ text: 'Perubahan Qty tersimpan (klik Sync Semua Tab di halaman Rekap untuk update Google Sheets).', type: 'success' });
+      showToast('Perubahan Qty tersimpan.', 'success');
       await loadEntries();
     } catch (err) {
-      setFeedback({ text: err.message, type: 'error' });
+      showToast(err.message, 'error');
     }
   };
 
@@ -383,9 +432,10 @@ export default function StockOpnameInputPage() {
       const res = await fetch(`/api/stock-opname/entries?id=${entry.id}`, { method: 'DELETE' });
       const json = await res.json();
       if (!res.ok || !json.success) throw new Error(json.message);
+      showToast('Input berhasil dihapus.', 'success');
       await loadEntries();
     } catch (err) {
-      setFeedback({ text: err.message, type: 'error' });
+      showToast(err.message, 'error');
     }
   };
 
@@ -411,597 +461,556 @@ export default function StockOpnameInputPage() {
   }, [activeSheet, warehouseCode, onlyMine, historySearch]);
 
   const totalQtySheet = filteredEntries.reduce((sum, e) => sum + Number(e.qty || 0), 0);
+  const selectedGrade = selectedProduct ? extractGradeBadge(selectedProduct.display_name) : '';
 
   return (
-    <div style={{ minHeight: '100vh', background: 'var(--bg-canvas)', color: 'var(--text-primary)', paddingBottom: '48px' }}>
-      {/* Top Navbar */}
-      <header
-        style={{
-          position: 'sticky',
-          top: 0,
-          zIndex: 50,
-          background: 'var(--bg-card)',
-          borderBottom: '1px solid var(--border-default)',
-          padding: '10px 14px'
-        }}
-      >
-        <div
-          style={{
-            maxWidth: '960px',
-            margin: '0 auto',
-            display: 'flex',
-            alignItems: 'center',
-            justifyContent: 'space-between',
-            gap: '10px',
-            flexWrap: 'wrap'
-          }}
-        >
-          <div style={{ display: 'flex', alignItems: 'center', gap: '9px' }}>
-            <div
-              style={{
-                width: '34px',
-                height: '34px',
-                borderRadius: '10px',
-                background: 'var(--status-indigo-bg)',
-                color: 'var(--status-indigo)',
-                border: '1px solid var(--status-indigo-border)',
-                display: 'flex',
-                alignItems: 'center',
-                justifyContent: 'center'
-              }}
-            >
-              <ClipboardList size={18} />
-            </div>
-            <div>
-              <h1 style={{ margin: 0, fontSize: '0.98rem', fontWeight: 800, color: 'var(--text-primary)' }}>
-                Input Stock Opname
-              </h1>
-              <div style={{ fontSize: '0.72rem', color: 'var(--text-muted)' }}>
-                Input parsial multi-petugas · {sheetConnected ? 'Terhubung Google Sheets' : 'Tersimpan di sistem'}
+    <div className="so-viewport">
+      <div className="so-shell">
+        {/* 1. STICKY HEADER & COMPACT SESSION BAR */}
+        <header className="so-header">
+          <div className="so-header-top">
+            <div className="so-brand">
+              <div className="so-brand-icon">
+                <ClipboardList size={19} />
               </div>
+              <div style={{ minWidth: 0 }}>
+                <h1 className="so-brand-title">Stock Opname</h1>
+                <div className="so-brand-sub">
+                  <span>Multi-petugas</span>
+                  <span>•</span>
+                  <span style={{ display: 'inline-flex', alignItems: 'center', gap: '4px', color: sheetConnected ? 'var(--status-emerald)' : 'var(--text-muted)' }}>
+                    {sheetConnected && <span className="so-status-dot" />}
+                    {sheetConnected ? 'Terhubung Sheets' : 'Mode Sistem'}
+                  </span>
+                </div>
+              </div>
+            </div>
+
+            <div className="so-header-actions">
+              <ThemeToggle />
+              {sheetViewUrl && (
+                <a
+                  href={sheetViewUrl}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  style={{
+                    height: '36px',
+                    width: '36px',
+                    borderRadius: '12px',
+                    border: '1px solid var(--status-emerald-border)',
+                    background: 'var(--status-emerald-bg)',
+                    color: 'var(--status-emerald)',
+                    display: 'inline-flex',
+                    alignItems: 'center',
+                    justifyContent: 'center',
+                    textDecoration: 'none'
+                  }}
+                  title="Buka Google Sheets"
+                >
+                  <FileSpreadsheet size={16} />
+                </a>
+              )}
+              <Link href="/so/rekap" className="so-rekap-btn">
+                <BarChart3 size={14} />
+                <span>Rekap</span>
+              </Link>
             </div>
           </div>
 
-          <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
-            <ThemeToggle />
-            {sheetViewUrl && (
-              <a
-                href={sheetViewUrl}
-                target="_blank"
-                rel="noopener noreferrer"
+          {/* Compact Session Sub-Bar */}
+          <div className="so-session-bar">
+            <div className="so-session-info">
+              <span
                 style={{
                   display: 'inline-flex',
                   alignItems: 'center',
                   gap: '5px',
-                  padding: '8px 11px',
-                  borderRadius: '10px',
-                  border: '1px solid var(--status-emerald-border)',
-                  background: 'var(--status-emerald-bg)',
-                  color: 'var(--status-emerald)',
-                  fontSize: '0.76rem',
                   fontWeight: 600,
-                  textDecoration: 'none'
+                  color: counterName.trim() ? 'var(--text-primary)' : 'var(--status-rose)',
+                  overflow: 'hidden',
+                  textOverflow: 'ellipsis',
+                  whiteSpace: 'nowrap'
                 }}
               >
-                <FileSpreadsheet size={14} />
-                <span>Sheets</span>
-              </a>
-            )}
-            <Link
-              href="/so/rekap"
-              style={{
-                display: 'inline-flex',
-                alignItems: 'center',
-                gap: '5px',
-                padding: '8px 12px',
-                borderRadius: '10px',
-                background: '#4f46e5',
-                color: '#ffffff',
-                fontSize: '0.76rem',
-                fontWeight: 600,
-                textDecoration: 'none'
-              }}
-            >
-              <BarChart3 size={14} />
-              <span>Rekap</span>
-            </Link>
+                <User size={14} style={{ color: 'var(--status-indigo)', flexShrink: 0 }} />
+                <span>{counterName.trim() || 'Isi Nama Petugas'}</span>
+              </span>
+              <span style={{ color: 'var(--border-strong)' }}>•</span>
+              <span
+                style={{
+                  display: 'inline-flex',
+                  alignItems: 'center',
+                  gap: '5px',
+                  color: 'var(--text-secondary)',
+                  overflow: 'hidden',
+                  textOverflow: 'ellipsis',
+                  whiteSpace: 'nowrap'
+                }}
+              >
+                <Warehouse size={14} style={{ color: 'var(--text-muted)', flexShrink: 0 }} />
+                <span>
+                  {activeWh.code} ({activeWh.name.replace('Gudang ', '')})
+                </span>
+              </span>
+            </div>
+            <button type="button" onClick={openSessionModal} className="so-session-change-btn">
+              Ganti
+            </button>
           </div>
-        </div>
-      </header>
+        </header>
 
-      <main style={{ maxWidth: '960px', margin: '0 auto', padding: '14px', display: 'flex', flexDirection: 'column', gap: '14px' }}>
-        {/* 1. Identitas Petugas & Gudang */}
-        <section
-          style={{
-            background: 'var(--bg-card)',
-            border: '1px solid var(--border-default)',
-            borderRadius: '14px',
-            padding: '14px',
-            display: 'grid',
-            gridTemplateColumns: 'repeat(auto-fit, minmax(230px, 1fr))',
-            gap: '12px',
-            boxShadow: 'var(--shadow-subtle)'
-          }}
-        >
-          <div>
-            <label style={{ display: 'flex', alignItems: 'center', gap: '5px', fontSize: '0.74rem', fontWeight: 700, color: 'var(--text-secondary)', marginBottom: '6px' }}>
-              <User size={13} />
-              <span>Nama Petugas Penginput</span>
-            </label>
-            <input
-              type="text"
-              value={counterName}
-              onChange={(e) => handleCounterChange(e.target.value)}
-              placeholder="Ketik nama Anda (misal: Budi / Rina)..."
-              style={{
-                width: '100%',
-                padding: '9px 11px',
-                borderRadius: '9px',
-                border: counterName.trim() ? '1.5px solid var(--status-indigo-border)' : '1.5px solid var(--status-rose-border)',
-                background: 'var(--bg-input)',
-                fontSize: '1rem',
-                fontWeight: 600,
-                color: 'var(--text-primary)',
-                outline: 'none'
-              }}
-            />
-          </div>
-
-          <div>
-            <label style={{ display: 'flex', alignItems: 'center', gap: '5px', fontSize: '0.74rem', fontWeight: 700, color: 'var(--text-secondary)', marginBottom: '6px' }}>
-              <Warehouse size={13} />
-              <span>Pilih Gudang</span>
-            </label>
-            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(3, 1fr)', gap: '6px' }}>
-              {SO_WAREHOUSES.map((w) => {
-                const active = warehouseCode === w.code;
+        {/* MAIN CONTENT */}
+        <main className="so-main">
+          {/* 2. HORIZONTAL SCROLLABLE SHEET PILLS */}
+          <section aria-label="Pilih Sheet Kelompok Produk">
+            <div className="so-pills-header">
+              <h2 className="so-pills-title">Sheet / Kelompok Produk ({SO_SHEETS.length})</h2>
+              <span style={{ fontSize: '11px', color: 'var(--text-muted)', display: 'inline-flex', alignItems: 'center', gap: '2px' }}>
+                Geser
+                <ChevronRight size={12} />
+              </span>
+            </div>
+            <div className="so-pills-track">
+              {SO_SHEETS.map((s) => {
+                const active = activeSheet === s.key;
                 return (
                   <button
-                    key={w.code}
+                    key={s.key}
                     type="button"
-                    onClick={() => handleWarehouseChange(w.code)}
-                    style={{
-                      padding: '8px 6px',
-                      borderRadius: '9px',
-                      border: active ? '1.5px solid var(--status-indigo)' : '1px solid var(--border-default)',
-                      background: active ? 'var(--status-indigo-bg)' : 'var(--bg-card-subtle)',
-                      color: active ? 'var(--status-indigo)' : 'var(--text-secondary)',
-                      fontWeight: active ? 800 : 600,
-                      fontSize: '0.8rem',
-                      cursor: 'pointer',
-                      textAlign: 'center'
-                    }}
-                    title={w.name}
+                    onClick={() => handleSelectSheet(s.key)}
+                    className={`so-pill${active ? ' active' : ''}`}
                   >
-                    <div>{w.code}</div>
-                    <div style={{ fontSize: '0.64rem', fontWeight: 500, opacity: 0.82 }}>
-                      {w.name.replace('Gudang ', '')}
-                    </div>
+                    {s.label}
                   </button>
                 );
               })}
             </div>
-          </div>
-        </section>
+          </section>
 
-        {/* 2. Pilihan Tab / Sheet */}
-        <section
-          style={{
-            background: 'var(--bg-card)',
-            border: '1px solid var(--border-default)',
-            borderRadius: '14px',
-            padding: '12px 14px',
-            boxShadow: 'var(--shadow-subtle)'
-          }}
-        >
-          <div style={{ fontSize: '0.72rem', fontWeight: 700, color: 'var(--text-muted)', marginBottom: '8px', textTransform: 'uppercase', letterSpacing: '0.04em' }}>
-            Pilih Sheet / Kelompok Produk (11 Tab)
-          </div>
-          <div style={{ display: 'flex', flexWrap: 'wrap', gap: '6px' }}>
-            {SO_SHEETS.map((s) => {
-              const active = activeSheet === s.key;
-              const isTesting = s.key === 'TESTING';
-              return (
-                <button
-                  key={s.key}
-                  type="button"
-                  onClick={() => handleSelectSheet(s.key)}
+          {/* 3. MAIN INPUT CARD */}
+          <form onSubmit={handleSubmit} className="so-card">
+            <div className="so-card-header">
+              <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '8px', marginBottom: '12px' }}>
+                <div style={{ display: 'flex', alignItems: 'center', gap: '8px', minWidth: 0, fontSize: '14px', fontWeight: 700, color: 'var(--text-primary)' }}>
+                  <span style={{ width: '8px', height: '8px', borderRadius: '999px', background: '#4f46e5', flexShrink: 0 }} />
+                  <span style={{ whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
+                    Input: {sheetDef.label}
+                  </span>
+                </div>
+                <span
                   style={{
-                    padding: '6px 11px',
-                    borderRadius: '999px',
-                    border: active
-                      ? `1.5px solid ${isTesting ? 'var(--status-amber)' : 'var(--status-indigo)'}`
-                      : '1px solid var(--border-default)',
-                    background: active
-                      ? isTesting
-                        ? 'var(--status-amber-bg)'
-                        : 'var(--status-indigo-bg)'
-                      : 'var(--bg-card-subtle)',
-                    color: active
-                      ? isTesting
-                        ? 'var(--status-amber)'
-                        : 'var(--status-indigo)'
-                      : 'var(--text-secondary)',
-                    fontSize: '0.76rem',
-                    fontWeight: active ? 700 : 500,
-                    cursor: 'pointer'
+                    flexShrink: 0,
+                    fontSize: '11px',
+                    fontWeight: 700,
+                    padding: '2px 8px',
+                    borderRadius: '6px',
+                    background: 'var(--bg-card-subtle)',
+                    border: '1px solid var(--border-default)',
+                    color: 'var(--text-secondary)'
                   }}
                 >
-                  {s.label}
-                </button>
-              );
-            })}
-          </div>
-        </section>
-
-        {/* Feedback Banner */}
-        {feedback.text && (
-          <div
-            style={{
-              padding: '10px 14px',
-              borderRadius: '11px',
-              fontSize: '0.82rem',
-              fontWeight: 600,
-              display: 'flex',
-              alignItems: 'center',
-              gap: '8px',
-              background: feedback.type === 'success' ? 'var(--status-emerald-bg)' : 'var(--status-rose-bg)',
-              border: `1px solid ${feedback.type === 'success' ? 'var(--status-emerald-border)' : 'var(--status-rose-border)'}`,
-              color: feedback.type === 'success' ? 'var(--status-emerald)' : 'var(--status-rose)'
-            }}
-          >
-            {feedback.type === 'success' ? <CheckCircle2 size={16} /> : <AlertTriangle size={16} />}
-            <span>{feedback.text}</span>
-          </div>
-        )}
-
-        {/* 3. Form Input Hitungan */}
-        <form
-          onSubmit={handleSubmit}
-          style={{
-            background: 'var(--bg-card)',
-            border: '1px solid var(--border-default)',
-            borderRadius: '14px',
-            padding: '16px',
-            display: 'flex',
-            flexDirection: 'column',
-            gap: '12px',
-            boxShadow: 'var(--shadow-subtle)'
-          }}
-        >
-          <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: '8px' }}>
-            <div style={{ display: 'flex', alignItems: 'center', gap: '6px', fontSize: '0.88rem', fontWeight: 800, color: 'var(--text-primary)' }}>
-              <Package size={16} style={{ color: 'var(--status-indigo)' }} />
-              <span>Input Sheet: {sheetDef.label} ({warehouseCode})</span>
-            </div>
-
-            {!sheetDef.manualOnly && (
-              <div style={{ display: 'inline-flex', padding: '3px', borderRadius: '9px', background: 'var(--bg-card-subtle)', border: '1px solid var(--border-subtle)' }}>
-                <button
-                  type="button"
-                  onClick={() => setIsManual(false)}
-                  style={{
-                    padding: '4px 10px',
-                    borderRadius: '7px',
-                    border: 'none',
-                    fontSize: '0.74rem',
-                    fontWeight: 600,
-                    cursor: 'pointer',
-                    background: !isManual ? 'var(--bg-card)' : 'transparent',
-                    color: !isManual ? 'var(--text-primary)' : 'var(--text-muted)',
-                    boxShadow: !isManual ? 'var(--shadow-subtle)' : 'none'
-                  }}
-                >
-                  Cari Produk Odoo
-                </button>
-                <button
-                  type="button"
-                  onClick={() => {
-                    setIsManual(true);
-                    setSelectedProduct(null);
-                  }}
-                  style={{
-                    padding: '4px 10px',
-                    borderRadius: '7px',
-                    border: 'none',
-                    fontSize: '0.74rem',
-                    fontWeight: 600,
-                    cursor: 'pointer',
-                    background: isManual ? 'var(--bg-card)' : 'transparent',
-                    color: isManual ? 'var(--status-amber)' : 'var(--text-muted)',
-                    boxShadow: isManual ? 'var(--shadow-subtle)' : 'none'
-                  }}
-                >
-                  Tulis Manual
-                </button>
-              </div>
-            )}
-          </div>
-
-          {!isManual && !sheetDef.manualOnly ? (
-            <div style={{ display: 'flex', flexDirection: 'column', gap: '8px' }}>
-              <div style={{ position: 'relative' }}>
-                <Search size={15} style={{ position: 'absolute', left: '11px', top: '50%', transform: 'translateY(-50%)', color: 'var(--text-muted)' }} />
-                <input
-                  type="text"
-                  value={searchQuery}
-                  onChange={(e) => setSearchQuery(e.target.value)}
-                  placeholder={
-                    activeSheet === 'KAIN'
-                      ? 'Ketik nama kain / warna / kode (misal: bsy hitam, voal basic)...'
-                      : activeSheet === 'LAINNYA'
-                        ? 'Cari Finish Good Internal / External (misal: bergo hitam, elzatta, pashmina)...'
-                        : 'Cari Nama - Variant (misal: hitam pouch, dusty pink, grade a)...'
-                  }
-                  style={{
-                    width: '100%',
-                    padding: '9px 12px 9px 34px',
-                    borderRadius: '9px',
-                    border: '1px solid var(--border-strong)',
-                    background: 'var(--bg-input)',
-                    fontSize: '1rem',
-                    color: 'var(--text-primary)',
-                    outline: 'none'
-                  }}
-                />
+                  {warehouseCode}
+                </span>
               </div>
 
-              {selectedProduct && (
-                <div
-                  style={{
-                    padding: '10px 12px',
-                    borderRadius: '10px',
-                    background: 'var(--status-indigo-bg)',
-                    border: '1.5px solid var(--status-indigo-border)',
-                    display: 'flex',
-                    alignItems: 'center',
-                    justifyContent: 'space-between',
-                    gap: '10px'
-                  }}
-                >
-                  <div>
-                    <div style={{ fontSize: '0.7rem', fontWeight: 700, color: 'var(--status-indigo)' }}>
-                      PRODUK TERPILIH {selectedProduct.sku ? `· SKU ${selectedProduct.sku}` : ''}
-                    </div>
-                    <div style={{ fontSize: '0.84rem', fontWeight: 700, color: 'var(--text-primary)' }}>
-                      {selectedProduct.display_name}
-                    </div>
-                  </div>
+              {!sheetDef.manualOnly && (
+                <div className="so-segment">
                   <button
                     type="button"
-                    onClick={() => setSelectedProduct(null)}
-                    style={{ background: 'transparent', border: 'none', color: 'var(--status-indigo)', cursor: 'pointer', padding: '4px' }}
-                    title="Ganti produk"
+                    onClick={() => setIsManual(false)}
+                    className={`so-segment-btn${!isManual ? ' active' : ''}`}
                   >
-                    <X size={16} />
+                    Cari Produk Odoo
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setIsManual(true);
+                      setSelectedProduct(null);
+                    }}
+                    className={`so-segment-btn${isManual ? ' active' : ''}`}
+                  >
+                    Tulis Manual
                   </button>
                 </div>
               )}
+            </div>
 
-              {/* Search Results Picker */}
-              <div
-                style={{
-                  maxHeight: '195px',
-                  overflowY: 'auto',
-                  border: '1px solid var(--border-default)',
-                  borderRadius: '10px',
-                  background: 'var(--bg-input)'
-                }}
-              >
-                {loadingProducts ? (
-                  <div style={{ padding: '16px', textAlign: 'center', fontSize: '0.78rem', color: 'var(--text-muted)' }}>
-                    Mencari produk di Odoo...
-                  </div>
-                ) : products.length === 0 ? (
-                  <div style={{ padding: '16px', textAlign: 'center', fontSize: '0.78rem', color: 'var(--text-muted)' }}>
-                    Tidak ada produk cocok. Coba kata kunci lain atau klik <strong>Tulis Manual</strong>.
-                  </div>
-                ) : (
-                  products.map((p) => {
-                    const isSelected = selectedProduct?.id === p.id;
-                    return (
+            <div className="so-card-body">
+              {/* MODE 1: CARI PRODUK ODOO */}
+              {!isManual && !sheetDef.manualOnly ? (
+                selectedProduct ? (
+                  <div className="so-selected-card">
+                    <div style={{ display: 'flex', alignItems: 'flex-start', justifyContent: 'space-between', gap: '8px' }}>
+                      <div style={{ minWidth: 0, display: 'flex', flexDirection: 'column', gap: '4px' }}>
+                        <div style={{ display: 'flex', alignItems: 'center', flexWrap: 'wrap', gap: '6px' }}>
+                          {selectedProduct.sku && (
+                            <span style={{ padding: '2px 7px', borderRadius: '6px', fontSize: '10px', fontWeight: 700, background: '#4f46e5', color: '#ffffff' }}>
+                              {selectedProduct.sku}
+                            </span>
+                          )}
+                          {selectedGrade && (
+                            <span style={{ padding: '2px 7px', borderRadius: '6px', fontSize: '10px', fontWeight: 600, background: 'var(--status-amber-bg)', color: 'var(--status-amber)', border: '1px solid var(--status-amber-border)' }}>
+                              {selectedGrade}
+                            </span>
+                          )}
+                          <span style={{ fontSize: '11px', fontWeight: 600, color: 'var(--status-indigo)' }}>Terpilih</span>
+                        </div>
+                        <div style={{ fontSize: '13.5px', fontWeight: 700, color: 'var(--text-primary)', lineHeight: 1.35 }}>
+                          {selectedProduct.display_name}
+                        </div>
+                        <div style={{ fontSize: '12px', color: 'var(--text-secondary)' }}>
+                          Satuan: <strong style={{ color: 'var(--text-primary)' }}>{selectedProduct.uom}</strong>
+                          {selectedProduct.tracking === 'lot' ? ' · Lot/Roll' : ''}
+                        </div>
+                      </div>
                       <button
-                        key={p.id}
                         type="button"
-                        onClick={() => {
-                          setSelectedProduct(p);
-                          setTimeout(() => qtyInputRef.current?.focus(), 60);
-                        }}
+                        onClick={() => setSelectedProduct(null)}
                         style={{
-                          width: '100%',
-                          textAlign: 'left',
-                          padding: '9px 12px',
-                          border: 'none',
-                          borderBottom: '1px solid var(--border-subtle)',
-                          background: isSelected ? 'var(--status-indigo-bg)' : 'transparent',
-                          cursor: 'pointer',
-                          display: 'flex',
-                          alignItems: 'center',
-                          justifyContent: 'space-between',
-                          gap: '8px'
+                          flexShrink: 0,
+                          fontSize: '12px',
+                          fontWeight: 600,
+                          padding: '6px 10px',
+                          borderRadius: '8px',
+                          border: '1px solid var(--border-default)',
+                          background: 'var(--bg-card)',
+                          color: 'var(--text-primary)',
+                          cursor: 'pointer'
                         }}
                       >
-                        <div style={{ minWidth: 0 }}>
-                          <div style={{ fontSize: '0.8rem', fontWeight: isSelected ? 700 : 600, color: 'var(--text-primary)' }}>
-                            {p.display_name}
-                          </div>
-                          <div style={{ fontSize: '0.7rem', color: 'var(--text-muted)' }}>
-                            {p.sku ? `SKU: ${p.sku} · ` : ''}Satuan: {p.uom}
-                            {p.tracking === 'lot' ? ' · Lot/Roll' : ''}
-                            {activeSheet === 'LAINNYA' && p.category ? ` · ${p.category}` : ''}
-                          </div>
-                        </div>
-                        {isSelected && <Check size={16} style={{ color: 'var(--status-indigo)', flexShrink: 0 }} />}
+                        Ganti
                       </button>
-                    );
-                  })
-                )}
-              </div>
-            </div>
-          ) : (
-            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(170px, 1fr))', gap: '10px' }}>
-              <div>
-                <label style={{ display: 'block', fontSize: '0.74rem', fontWeight: 700, color: 'var(--text-secondary)', marginBottom: '4px' }}>
-                  Nama Produk &amp; Variant (Tulis Manual)
-                </label>
-                <input
-                  type="text"
-                  value={manualName}
-                  onChange={(e) => setManualName(e.target.value)}
-                  placeholder="Contoh: KRD PARIS MOTIF X - HITAM GRADE A"
-                  style={{
-                    width: '100%',
-                    padding: '9px 11px',
-                    borderRadius: '9px',
-                    border: '1px solid var(--status-amber-border)',
-                    background: 'var(--status-amber-bg)',
-                    fontSize: '1rem',
-                    color: 'var(--text-primary)'
-                  }}
-                />
-              </div>
-              <div>
-                <label style={{ display: 'block', fontSize: '0.74rem', fontWeight: 700, color: 'var(--text-secondary)', marginBottom: '4px' }}>
-                  Satuan
-                </label>
-                <select
-                  value={manualUom}
-                  onChange={(e) => setManualUom(e.target.value)}
-                  style={{
-                    width: '100%',
-                    padding: '9px 10px',
-                    borderRadius: '9px',
-                    border: '1px solid var(--border-strong)',
-                    background: 'var(--bg-input)',
-                    fontSize: '1rem',
-                    color: 'var(--text-primary)'
-                  }}
-                >
-                  <option value="pcs">pcs</option>
-                  <option value="yard">yard</option>
-                  <option value="meter">meter</option>
-                  <option value="kg">kg</option>
-                  <option value="roll">roll</option>
-                </select>
-              </div>
-            </div>
-          )}
+                    </div>
+                  </div>
+                ) : (
+                  <div className="so-search-box">
+                    <div className="so-search-input-wrap">
+                      <Search
+                        size={16}
+                        style={{ position: 'absolute', left: '14px', top: '50%', transform: 'translateY(-50%)', color: '#6366f1', pointerEvents: 'none' }}
+                      />
+                      <input
+                        type="text"
+                        value={searchQuery}
+                        onChange={(e) => setSearchQuery(e.target.value)}
+                        placeholder={
+                          activeSheet === 'KAIN'
+                            ? 'Cari kain, warna, atau SKU...'
+                            : activeSheet === 'LAINNYA'
+                              ? 'Cari FG Internal / External...'
+                              : 'Cari SKU, nama, atau warna...'
+                        }
+                        className="so-search-input"
+                      />
+                      {searchQuery && (
+                        <button
+                          type="button"
+                          onClick={() => setSearchQuery('')}
+                          aria-label="Bersihkan pencarian"
+                          style={{
+                            position: 'absolute',
+                            right: '10px',
+                            top: '50%',
+                            transform: 'translateY(-50%)',
+                            padding: '4px',
+                            border: 'none',
+                            background: 'transparent',
+                            color: 'var(--text-muted)',
+                            cursor: 'pointer'
+                          }}
+                        >
+                          <X size={16} />
+                        </button>
+                      )}
+                    </div>
 
-          {/* Qty + Lot + Area Note */}
-          <div style={{ display: 'grid', gridTemplateColumns: isRollMode ? '1fr' : 'repeat(auto-fit, minmax(150px, 1fr))', gap: '10px' }}>
-            <div>
-              <label style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: '6px', fontSize: '0.74rem', fontWeight: 700, color: 'var(--text-secondary)', marginBottom: '4px' }}>
-                <span>
-                  {isRollMode
-                    ? `Qty per Roll (${activeUom}) — pisah koma (,) · desimal titik (.)`
-                    : `Qty Hitung (${activeUom})`}
-                </span>
-                {!parsedQty.empty && parsedQty.valid && parsedQty.rolls.length > 1 && (
-                  <span
-                    style={{
-                      fontSize: '0.72rem',
-                      fontWeight: 800,
-                      padding: '2px 8px',
-                      borderRadius: '999px',
-                      background: 'var(--status-emerald-bg)',
-                      color: 'var(--status-emerald)',
-                      border: '1px solid var(--status-emerald-border)'
-                    }}
-                  >
-                    {parsedQty.rolls.length} roll · Total {formatNum(parsedQty.total)} {activeUom}
-                  </span>
-                )}
-              </label>
-              <input
-                ref={qtyInputRef}
-                type={isRollMode ? 'text' : 'number'}
-                inputMode={isRollMode ? 'text' : 'decimal'}
-                step={isRollMode ? undefined : 'any'}
-                min={isRollMode ? undefined : '0'}
-                required
-                value={qty}
-                onChange={(e) => setQty(e.target.value)}
-                placeholder={isRollMode ? 'Contoh: 80.19, 75.5, 82' : '0'}
-                style={{
-                  width: '100%',
-                  padding: '10px 12px',
-                  borderRadius: '9px',
-                  border:
-                    !parsedQty.empty && !parsedQty.valid
-                      ? '1.5px solid var(--status-rose)'
-                      : '1.5px solid var(--status-indigo)',
-                  background: 'var(--bg-input)',
-                  fontSize: '1.02rem',
-                  fontWeight: 800,
-                  color: 'var(--text-primary)',
-                  outline: 'none'
-                }}
-              />
-
-              {isRollMode && parsedQty.empty && (
-                <div style={{ fontSize: '0.7rem', color: 'var(--text-muted)', marginTop: '4px' }}>
-                  Bisa input banyak roll sekaligus dipisah koma <strong>(,)</strong>, gunakan titik <strong>(.)</strong> untuk desimal (contoh: <code>80.19, 75.5, 82</code>).
+                    <div className="so-product-list">
+                      {loadingProducts ? (
+                        <div style={{ padding: '20px', textAlign: 'center', fontSize: '12px', color: 'var(--text-muted)' }}>
+                          Mencari produk di Odoo...
+                        </div>
+                      ) : products.length === 0 ? (
+                        <div style={{ padding: '20px', textAlign: 'center', fontSize: '12px', color: 'var(--text-muted)' }}>
+                          Tidak ada produk cocok. Coba kata kunci lain atau klik <strong>Tulis Manual</strong>.
+                        </div>
+                      ) : (
+                        products.map((p) => {
+                          const grade = extractGradeBadge(p.display_name);
+                          return (
+                            <button
+                              key={p.id}
+                              type="button"
+                              onClick={() => {
+                                setSelectedProduct(p);
+                                setTimeout(() => qtyInputRef.current?.focus(), 60);
+                              }}
+                              className="so-product-row"
+                            >
+                              <div style={{ minWidth: 0, display: 'flex', flexDirection: 'column', gap: '3px' }}>
+                                {(p.sku || grade || p.tracking === 'lot') && (
+                                  <div style={{ display: 'flex', alignItems: 'center', flexWrap: 'wrap', gap: '5px' }}>
+                                    {p.sku && (
+                                      <span style={{ padding: '1px 6px', borderRadius: '6px', fontSize: '10px', fontWeight: 700, background: 'var(--bg-card)', border: '1px solid var(--border-default)', color: 'var(--text-primary)' }}>
+                                        {p.sku}
+                                      </span>
+                                    )}
+                                    {grade && (
+                                      <span style={{ padding: '1px 6px', borderRadius: '6px', fontSize: '10px', fontWeight: 600, background: 'var(--status-amber-bg)', color: 'var(--status-amber)', border: '1px solid var(--status-amber-border)' }}>
+                                        {grade}
+                                      </span>
+                                    )}
+                                    {p.tracking === 'lot' && (
+                                      <span style={{ padding: '1px 6px', borderRadius: '6px', fontSize: '10px', fontWeight: 600, background: 'var(--status-indigo-bg)', color: 'var(--status-indigo)' }}>
+                                        Lot
+                                      </span>
+                                    )}
+                                  </div>
+                                )}
+                                <div style={{ fontSize: '13px', fontWeight: 700, color: 'var(--text-primary)', lineHeight: 1.3 }}>
+                                  {p.display_name}
+                                </div>
+                                <div style={{ fontSize: '11px', color: 'var(--text-muted)' }}>
+                                  Satuan: <strong style={{ color: 'var(--text-secondary)' }}>{p.uom}</strong>
+                                  {activeSheet === 'LAINNYA' && p.category ? ` · ${p.category}` : ''}
+                                </div>
+                              </div>
+                              <ChevronRight size={16} style={{ color: '#6366f1', flexShrink: 0 }} />
+                            </button>
+                          );
+                        })
+                      )}
+                    </div>
+                  </div>
+                )
+              ) : (
+                /* MODE 2: TULIS MANUAL */
+                <div style={{ display: 'flex', flexDirection: 'column', gap: '12px' }}>
+                  <div>
+                    <label style={{ display: 'block', fontSize: '12px', fontWeight: 600, color: 'var(--text-secondary)', marginBottom: '6px' }}>
+                      Nama Produk / Varian <span style={{ color: '#f43f5e' }}>*</span>
+                    </label>
+                    <input
+                      type="text"
+                      value={manualName}
+                      onChange={(e) => setManualName(e.target.value)}
+                      placeholder="Contoh: Voal Siro Irish — Dusty Pink (Grade A)"
+                      className="so-field-input"
+                    />
+                  </div>
+                  <div>
+                    <label style={{ display: 'block', fontSize: '12px', fontWeight: 600, color: 'var(--text-secondary)', marginBottom: '6px' }}>
+                      Satuan Barang
+                    </label>
+                    <select
+                      value={manualUom}
+                      onChange={(e) => setManualUom(e.target.value)}
+                      className="so-field-input"
+                    >
+                      <option value="pcs">pcs</option>
+                      <option value="Units">Units</option>
+                      <option value="yard">yard</option>
+                      <option value="meter">meter</option>
+                      <option value="roll">roll</option>
+                      <option value="kg">kg</option>
+                    </select>
+                  </div>
                 </div>
               )}
 
-              {!parsedQty.empty && !parsedQty.valid && (
-                <div style={{ fontSize: '0.72rem', fontWeight: 600, color: 'var(--status-rose)', marginTop: '4px' }}>
-                  Format tidak valid: <strong>{parsedQty.invalidTokens.join(', ')}</strong> — pisah roll pakai koma (,) dan desimal pakai titik (.).
-                </div>
-              )}
+              {/* QTY HITUNG (STEPPER + QUICK ADD untuk standar, MULTI-ROLL COMMA untuk KAIN/GREIGE) */}
+              <div style={{ display: 'flex', flexDirection: 'column', gap: '8px', paddingTop: '2px' }}>
+                <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: '6px' }}>
+                  <label style={{ fontSize: '12px', fontWeight: 600, color: 'var(--text-secondary)' }}>
+                    {isRollMode ? (
+                      <>
+                        Qty per Roll (<span style={{ color: 'var(--status-indigo)', fontWeight: 700 }}>{activeUom}</span>)
+                      </>
+                    ) : (
+                      <>
+                        Qty Hitung (<span style={{ color: 'var(--status-indigo)', fontWeight: 700 }}>{activeUom}</span>)
+                      </>
+                    )}
+                  </label>
 
-              {!parsedQty.empty && parsedQty.valid && (parsedQty.rolls.length > 1 || isRollMode) && (
-                <div
-                  style={{
-                    marginTop: '6px',
-                    padding: '8px 10px',
-                    borderRadius: '9px',
-                    background: 'var(--bg-card-subtle)',
-                    border: '1px solid var(--border-default)',
-                    display: 'flex',
-                    flexWrap: 'wrap',
-                    alignItems: 'center',
-                    gap: '6px',
-                    fontSize: '0.74rem'
-                  }}
-                >
-                  <span style={{ fontWeight: 700, color: 'var(--text-secondary)' }}>
-                    Terbaca {parsedQty.rolls.length} roll:
-                  </span>
-                  {parsedQty.rolls.map((r, idx) => (
-                    <span
-                      key={`${idx}-${r}`}
+                  {!isRollMode ? (
+                    <div style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
+                      <button
+                        type="button"
+                        onClick={() => adjustNumericQty(10)}
+                        style={{
+                          padding: '3px 9px',
+                          borderRadius: '7px',
+                          fontSize: '11px',
+                          fontWeight: 700,
+                          background: 'var(--status-indigo-bg)',
+                          color: 'var(--status-indigo)',
+                          border: '1px solid var(--status-indigo-border)',
+                          cursor: 'pointer'
+                        }}
+                      >
+                        +10
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => adjustNumericQty(50)}
+                        style={{
+                          padding: '3px 9px',
+                          borderRadius: '7px',
+                          fontSize: '11px',
+                          fontWeight: 700,
+                          background: 'var(--status-indigo-bg)',
+                          color: 'var(--status-indigo)',
+                          border: '1px solid var(--status-indigo-border)',
+                          cursor: 'pointer'
+                        }}
+                      >
+                        +50
+                      </button>
+                    </div>
+                  ) : (
+                    !parsedQty.empty && parsedQty.valid && parsedQty.rolls.length > 1 && (
+                      <span
+                        style={{
+                          fontSize: '11px',
+                          fontWeight: 700,
+                          padding: '2px 8px',
+                          borderRadius: '999px',
+                          background: 'var(--status-emerald-bg)',
+                          color: 'var(--status-emerald)',
+                          border: '1px solid var(--status-emerald-border)'
+                        }}
+                      >
+                        {parsedQty.rolls.length} roll · Total {formatNum(parsedQty.total)} {activeUom}
+                      </span>
+                    )
+                  )}
+                </div>
+
+                {!isRollMode ? (
+                  <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
+                    <button
+                      type="button"
+                      onClick={() => adjustNumericQty(-1)}
+                      aria-label="Kurangi jumlah"
+                      className="so-stepper-btn"
+                    >
+                      <Minus size={18} />
+                    </button>
+
+                    <input
+                      ref={qtyInputRef}
+                      type="number"
+                      inputMode="decimal"
+                      step="any"
+                      min="0"
+                      required
+                      value={qty}
+                      onChange={(e) => setQty(e.target.value)}
+                      placeholder="0"
+                      className="so-field-input"
                       style={{
-                        padding: '2px 7px',
-                        borderRadius: '6px',
-                        background: 'var(--status-indigo-bg)',
-                        color: 'var(--status-indigo)',
-                        border: '1px solid var(--status-indigo-border)',
-                        fontWeight: 700,
+                        height: '48px',
+                        textAlign: 'center',
+                        fontSize: '20px',
+                        fontWeight: 800,
                         fontVariantNumeric: 'tabular-nums'
                       }}
-                    >
-                      #{idx + 1}: {r}
-                    </span>
-                  ))}
-                  <span style={{ marginLeft: 'auto', fontWeight: 800, color: 'var(--status-emerald)' }}>
-                    Total: {formatNum(parsedQty.total)} {activeUom}
-                  </span>
-                </div>
-              )}
-            </div>
+                    />
 
-            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(160px, 1fr))', gap: '10px' }}>
+                    <button
+                      type="button"
+                      onClick={() => adjustNumericQty(1)}
+                      aria-label="Tambah jumlah"
+                      className="so-stepper-btn"
+                    >
+                      <Plus size={18} />
+                    </button>
+                  </div>
+                ) : (
+                  <>
+                    <input
+                      ref={qtyInputRef}
+                      type="text"
+                      inputMode="text"
+                      required
+                      value={qty}
+                      onChange={(e) => setQty(e.target.value)}
+                      placeholder="Contoh: 80.19, 75.5, 82"
+                      className="so-field-input"
+                      style={{
+                        height: '48px',
+                        fontSize: '16px',
+                        fontWeight: 800,
+                        borderColor: !parsedQty.empty && !parsedQty.valid ? 'var(--status-rose)' : undefined
+                      }}
+                    />
+
+                    {parsedQty.empty && (
+                      <div style={{ fontSize: '11px', color: 'var(--text-muted)' }}>
+                        Pisah antar roll pakai koma <strong>(,)</strong> · desimal pakai titik <strong>(.)</strong>
+                      </div>
+                    )}
+
+                    {!parsedQty.empty && !parsedQty.valid && (
+                      <div style={{ fontSize: '11.5px', fontWeight: 600, color: 'var(--status-rose)' }}>
+                        Format tidak valid: <strong>{parsedQty.invalidTokens.join(', ')}</strong> — pisah roll pakai (,) dan desimal pakai (.)
+                      </div>
+                    )}
+
+                    {!parsedQty.empty && parsedQty.valid && (
+                      <div
+                        style={{
+                          padding: '8px 10px',
+                          borderRadius: '10px',
+                          background: 'var(--bg-card-subtle)',
+                          border: '1px solid var(--border-default)',
+                          display: 'flex',
+                          flexWrap: 'wrap',
+                          alignItems: 'center',
+                          gap: '5px',
+                          fontSize: '11.5px'
+                        }}
+                      >
+                        <span style={{ fontWeight: 700, color: 'var(--text-secondary)' }}>
+                          {parsedQty.rolls.length} roll:
+                        </span>
+                        {parsedQty.rolls.map((r, idx) => (
+                          <span
+                            key={`${idx}-${r}`}
+                            style={{
+                              padding: '2px 7px',
+                              borderRadius: '6px',
+                              background: 'var(--status-indigo-bg)',
+                              color: 'var(--status-indigo)',
+                              border: '1px solid var(--status-indigo-border)',
+                              fontWeight: 700,
+                              fontVariantNumeric: 'tabular-nums'
+                            }}
+                          >
+                            #{idx + 1}: {r}
+                          </span>
+                        ))}
+                        <span style={{ marginLeft: 'auto', fontWeight: 800, color: 'var(--status-emerald)' }}>
+                          Total: {formatNum(parsedQty.total)} {activeUom}
+                        </span>
+                      </div>
+                    )}
+                  </>
+                )}
+              </div>
+
+              {/* HYBRID LOT SECTION (100% PRESERVED) */}
               {(sheetDef.showLot || isLotTrackedProduct) && (
                 <div>
-                  <label style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: '4px', fontSize: '0.74rem', fontWeight: 700, color: 'var(--text-secondary)', marginBottom: '4px' }}>
+                  <label style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: '4px', fontSize: '12px', fontWeight: 600, color: 'var(--text-secondary)', marginBottom: '6px' }}>
                     <span>No. Lot / Roll</span>
                     {isLotTrackedProduct && (
                       <span
                         style={{
-                          fontSize: '0.66rem',
+                          fontSize: '10px',
                           fontWeight: 700,
-                          padding: '1px 7px',
+                          padding: '2px 7px',
                           borderRadius: '999px',
                           background: 'var(--status-amber-bg)',
                           color: 'var(--status-amber)',
@@ -1018,24 +1027,16 @@ export default function StockOpnameInputPage() {
                     onChange={(e) => setLotName(e.target.value)}
                     placeholder={
                       isLotTrackedProduct
-                        ? `Kosongkan = otomatis "${DEFAULT_SO_LOT}", atau pilih/ketik...`
+                        ? `Kosongkan = otomatis "${DEFAULT_SO_LOT}"`
                         : 'Opsional (misal: 1 atau SO-2026)'
                     }
-                    style={{
-                      width: '100%',
-                      padding: '10px 11px',
-                      borderRadius: '9px',
-                      border: isLotTrackedProduct ? '1px solid var(--status-amber-border)' : '1px solid var(--border-strong)',
-                      background: 'var(--bg-input)',
-                      fontSize: '1rem',
-                      color: 'var(--text-primary)'
-                    }}
+                    className="so-field-input"
                   />
 
                   {isLotTrackedProduct && (
                     <div style={{ display: 'flex', flexWrap: 'wrap', gap: '5px', marginTop: '6px', alignItems: 'center' }}>
                       {loadingLots && (
-                        <span style={{ fontSize: '0.68rem', color: 'var(--text-muted)' }}>Memuat lot gudang...</span>
+                        <span style={{ fontSize: '11px', color: 'var(--text-muted)' }}>Memuat lot gudang...</span>
                       )}
                       {lotSuggestions.slice(0, 6).map((l) => {
                         const active = lotName.trim() === l.lot_name;
@@ -1045,12 +1046,12 @@ export default function StockOpnameInputPage() {
                             type="button"
                             onClick={() => setLotName(l.lot_name)}
                             style={{
-                              padding: '3px 8px',
+                              padding: '3px 9px',
                               borderRadius: '999px',
                               border: active ? '1.5px solid var(--status-indigo)' : '1px solid var(--border-default)',
                               background: active ? 'var(--status-indigo-bg)' : 'var(--bg-card-subtle)',
                               color: active ? 'var(--status-indigo)' : 'var(--text-secondary)',
-                              fontSize: '0.7rem',
+                              fontSize: '11px',
                               fontWeight: 700,
                               cursor: 'pointer'
                             }}
@@ -1068,12 +1069,12 @@ export default function StockOpnameInputPage() {
                             type="button"
                             onClick={() => setLotName(q)}
                             style={{
-                              padding: '3px 8px',
+                              padding: '3px 9px',
                               borderRadius: '999px',
                               border: active ? '1.5px solid var(--status-amber)' : '1px dashed var(--status-amber-border)',
                               background: active ? 'var(--status-amber-bg)' : 'transparent',
                               color: 'var(--status-amber)',
-                              fontSize: '0.7rem',
+                              fontSize: '11px',
                               fontWeight: 700,
                               cursor: 'pointer'
                             }}
@@ -1087,87 +1088,55 @@ export default function StockOpnameInputPage() {
                 </div>
               )}
 
+              {/* AREA / RAK / CATATAN */}
               <div>
-                <label style={{ display: 'block', fontSize: '0.74rem', fontWeight: 700, color: 'var(--text-secondary)', marginBottom: '4px' }}>
-                  Area / Rak / Catatan (Opsional)
+                <label style={{ display: 'block', fontSize: '12px', fontWeight: 600, color: 'var(--text-secondary)', marginBottom: '6px' }}>
+                  Area / Rak / Catatan <span style={{ fontWeight: 400, color: 'var(--text-muted)' }}>(Opsional)</span>
                 </label>
                 <input
                   type="text"
                   value={areaNote}
                   onChange={(e) => setAreaNote(e.target.value)}
                   placeholder="Misal: Rak B2 / Karung 4"
-                  style={{
-                    width: '100%',
-                    padding: '10px 11px',
-                    borderRadius: '9px',
-                    border: '1px solid var(--border-strong)',
-                    background: 'var(--bg-input)',
-                    fontSize: '1rem',
-                    color: 'var(--text-primary)'
-                  }}
+                  className="so-field-input"
                 />
               </div>
+
+              {/* PRIMARY SAVE BUTTON */}
+              <button type="submit" disabled={submitting} className="so-save-btn">
+                <Save size={16} />
+                <span>{submitting ? 'Menyimpan...' : `Simpan Input ke Sheet ${activeSheet}`}</span>
+              </button>
             </div>
-          </div>
+          </form>
 
-          <button
-            type="submit"
-            disabled={submitting}
-            style={{
-              width: '100%',
-              padding: '12px',
-              borderRadius: '11px',
-              border: 'none',
-              background: '#4f46e5',
-              color: '#ffffff',
-              fontSize: '0.9rem',
-              fontWeight: 700,
-              cursor: submitting ? 'not-allowed' : 'pointer',
-              opacity: submitting ? 0.65 : 1,
-              display: 'inline-flex',
-              alignItems: 'center',
-              justifyContent: 'center',
-              gap: '8px'
-            }}
-          >
-            <PlusCircle size={17} />
-            <span>{submitting ? 'Menyimpan...' : `Simpan Input ke Sheet ${activeSheet}`}</span>
-          </button>
-        </form>
-
-        {/* 4. Riwayat Input Terbaru */}
-        <section
-          style={{
-            background: 'var(--bg-card)',
-            border: '1px solid var(--border-default)',
-            borderRadius: '14px',
-            overflow: 'hidden',
-            boxShadow: 'var(--shadow-subtle)'
-          }}
-        >
-          <div
-            style={{
-              padding: '12px 14px',
-              borderBottom: '1px solid var(--border-default)',
-              display: 'flex',
-              alignItems: 'center',
-              justifyContent: 'space-between',
-              flexWrap: 'wrap',
-              gap: '8px'
-            }}
-          >
-            <div>
-              <div style={{ fontSize: '0.86rem', fontWeight: 800, color: 'var(--text-primary)' }}>
-                Riwayat Input — {activeSheet} ({warehouseCode})
-              </div>
-              <div style={{ fontSize: '0.73rem', color: 'var(--text-muted)' }}>
-                {filteredEntries.length} baris input · Total sementara: <strong>{formatNum(totalQtySheet)}</strong>
-              </div>
+          {/* 4. RIWAYAT INPUT SECTION */}
+          <section style={{ display: 'flex', flexDirection: 'column', gap: '10px' }}>
+            <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: '6px', padding: '0 2px' }}>
+              <h2 style={{ margin: 0, fontSize: '14px', fontWeight: 700, color: 'var(--text-primary)' }}>
+                Riwayat Input • {activeSheet} ({warehouseCode})
+              </h2>
+              <span
+                style={{
+                  display: 'inline-flex',
+                  alignItems: 'center',
+                  padding: '3px 10px',
+                  borderRadius: '999px',
+                  fontSize: '11px',
+                  fontWeight: 700,
+                  background: 'var(--status-indigo-bg)',
+                  color: 'var(--status-indigo)',
+                  border: '1px solid var(--status-indigo-border)'
+                }}
+              >
+                {filteredEntries.length} baris • Total: {formatNum(totalQtySheet)}
+              </span>
             </div>
 
-            <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
-              <div style={{ position: 'relative', flex: '1 1 150px', minWidth: '130px' }}>
-                <Search size={13} style={{ position: 'absolute', left: '8px', top: '50%', transform: 'translateY(-50%)', color: 'var(--text-muted)' }} />
+            {/* Compact Toolbar */}
+            <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
+              <div style={{ position: 'relative', flex: 1, minWidth: 0 }}>
+                <Search size={14} style={{ position: 'absolute', left: '10px', top: '50%', transform: 'translateY(-50%)', color: 'var(--text-muted)', pointerEvents: 'none' }} />
                 <input
                   type="text"
                   value={historySearch}
@@ -1175,242 +1144,423 @@ export default function StockOpnameInputPage() {
                   placeholder="Cari riwayat..."
                   style={{
                     width: '100%',
-                    padding: '6px 8px 6px 26px',
-                    borderRadius: '8px',
-                    border: '1px solid var(--border-strong)',
-                    background: 'var(--bg-input)',
+                    height: '36px',
+                    padding: '0 10px 0 30px',
+                    borderRadius: '12px',
+                    border: '1px solid var(--border-default)',
+                    background: 'var(--bg-card)',
                     color: 'var(--text-primary)',
-                    fontSize: '0.88rem',
+                    fontSize: '12.5px',
                     outline: 'none'
                   }}
                 />
               </div>
-              <label style={{ display: 'inline-flex', alignItems: 'center', gap: '5px', fontSize: '0.75rem', color: 'var(--text-secondary)', cursor: 'pointer' }}>
+
+              <label
+                style={{
+                  flexShrink: 0,
+                  height: '36px',
+                  padding: '0 10px',
+                  borderRadius: '12px',
+                  border: '1px solid var(--border-default)',
+                  background: 'var(--bg-card)',
+                  display: 'inline-flex',
+                  alignItems: 'center',
+                  gap: '6px',
+                  cursor: 'pointer',
+                  userSelect: 'none'
+                }}
+              >
                 <input
                   type="checkbox"
                   checked={onlyMine}
                   onChange={(e) => setOnlyMine(e.target.checked)}
                 />
-                Input saya saja
+                <span style={{ fontSize: '11px', fontWeight: 600, color: 'var(--text-secondary)', whiteSpace: 'nowrap' }}>
+                  Input saya saja
+                </span>
               </label>
+
               <button
                 type="button"
                 onClick={loadEntries}
                 disabled={loadingEntries}
+                aria-label="Segarkan riwayat"
                 style={{
+                  width: '36px',
+                  height: '36px',
+                  flexShrink: 0,
+                  borderRadius: '12px',
+                  border: '1px solid var(--border-default)',
+                  background: 'var(--bg-card)',
+                  color: 'var(--text-secondary)',
                   display: 'inline-flex',
                   alignItems: 'center',
-                  gap: '5px',
-                  padding: '5px 10px',
-                  borderRadius: '8px',
-                  border: '1px solid var(--border-default)',
-                  background: 'var(--bg-card-subtle)',
-                  fontSize: '0.74rem',
-                  fontWeight: 600,
-                  color: 'var(--text-secondary)',
+                  justifyContent: 'center',
                   cursor: 'pointer'
                 }}
               >
-                <RefreshCw size={13} />
-                Refresh
+                <RefreshCw size={15} className={loadingEntries ? 'so-spin' : ''} />
               </button>
             </div>
-          </div>
 
-          {filteredEntries.length === 0 ? (
-            <div style={{ padding: '28px 14px', textAlign: 'center', fontSize: '0.8rem', color: 'var(--text-muted)' }}>
-              {entries.length === 0 ? (
-                <>
-                  Belum ada input untuk sheet <strong>{activeSheet}</strong> di gudang <strong>{warehouseCode}</strong>.
-                </>
-              ) : (
-                <>Tidak ada riwayat cocok dengan &ldquo;{historySearch}&rdquo;.</>
-              )}
-            </div>
-          ) : (
-            <>
-            <div style={{ display: 'flex', flexDirection: 'column' }}>
-              {pagedEntries.map((e) => {
-                const isEditing = editingId === e.id;
-                return (
-                  <div
-                    key={e.id}
-                    style={{
-                      padding: '10px 14px',
-                      borderBottom: '1px solid var(--border-subtle)',
-                      display: 'flex',
-                      alignItems: 'center',
-                      justifyContent: 'space-between',
-                      gap: '10px',
-                      flexWrap: 'wrap'
-                    }}
-                  >
-                    <div style={{ flex: 1, minWidth: '200px' }}>
-                      <div style={{ display: 'flex', alignItems: 'center', gap: '6px', flexWrap: 'wrap' }}>
-                        <span style={{ fontSize: '0.8rem', fontWeight: 700, color: 'var(--text-primary)' }}>
-                          {e.product_name}
-                        </span>
-                        {e.is_manual && (
-                          <span style={{ fontSize: '0.64rem', fontWeight: 700, padding: '1px 6px', borderRadius: '999px', background: 'var(--status-amber-bg)', color: 'var(--status-amber)', border: '1px solid var(--status-amber-border)' }}>
-                            MANUAL
-                          </span>
-                        )}
-                        {e.roll_count > 1 && (
-                          <span style={{ fontSize: '0.64rem', fontWeight: 700, padding: '1px 6px', borderRadius: '999px', background: 'var(--status-indigo-bg)', color: 'var(--status-indigo)', border: '1px solid var(--status-indigo-border)' }}>
-                            {e.roll_count} roll
-                          </span>
-                        )}
-                      </div>
-                      <div style={{ fontSize: '0.72rem', color: 'var(--text-muted)', marginTop: '2px' }}>
-                        Oleh <strong>{e.counter_name}</strong> · {formatTimeWib(e.created_at)}
-                        {e.lot_name ? ` · Lot: ${e.lot_name}` : ''}
-                        {e.area_note ? ` · ${e.area_note}` : ''}
-                      </div>
-                    </div>
-
-                    {isEditing ? (
-                      <div style={{ display: 'flex', alignItems: 'center', gap: '6px', flexWrap: 'wrap' }}>
-                        <input
-                          type="number"
-                          step="any"
-                          value={editQty}
-                          onChange={(ev) => setEditQty(ev.target.value)}
-                          style={{ width: '82px', padding: '5px 7px', borderRadius: '6px', border: '1px solid var(--status-indigo)', background: 'var(--bg-input)', color: 'var(--text-primary)', fontSize: '0.82rem', fontWeight: 700 }}
-                        />
-                        <input
-                          type="text"
-                          value={editNote}
-                          onChange={(ev) => setEditNote(ev.target.value)}
-                          placeholder="Catatan"
-                          style={{ width: '110px', padding: '5px 7px', borderRadius: '6px', border: '1px solid var(--border-strong)', background: 'var(--bg-input)', color: 'var(--text-primary)', fontSize: '0.76rem' }}
-                        />
-                        <button
-                          type="button"
-                          onClick={() => handleSaveEdit(e.id)}
-                          style={{ padding: '5px 8px', borderRadius: '6px', border: 'none', background: '#10b981', color: '#fff', cursor: 'pointer' }}
-                        >
-                          <Check size={14} />
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => setEditingId(null)}
-                          style={{ padding: '5px 8px', borderRadius: '6px', border: '1px solid var(--border-default)', background: 'var(--bg-card-subtle)', color: 'var(--text-muted)', cursor: 'pointer' }}
-                        >
-                          <X size={14} />
-                        </button>
-                      </div>
-                    ) : (
-                      <div style={{ display: 'flex', alignItems: 'center', gap: '10px' }}>
-                        <div style={{ textAlign: 'right' }}>
-                          <div style={{ fontSize: '0.94rem', fontWeight: 800, color: 'var(--text-primary)', fontVariantNumeric: 'tabular-nums' }}>
-                            {formatNum(e.qty)} <span style={{ fontSize: '0.72rem', fontWeight: 600, color: 'var(--text-muted)' }}>{e.uom}</span>
-                          </div>
-                          {e.sheet_synced && (
-                            <div style={{ fontSize: '0.64rem', color: 'var(--status-emerald)', fontWeight: 600 }}>
-                              ✓ Sheets
-                            </div>
-                          )}
-                        </div>
-                        <button
-                          type="button"
-                          onClick={() => {
-                            setEditingId(e.id);
-                            setEditQty(String(e.qty));
-                            setEditNote(e.area_note || '');
-                          }}
-                          style={{ padding: '5px', borderRadius: '7px', border: '1px solid var(--border-default)', background: 'var(--bg-card-subtle)', color: 'var(--text-secondary)', cursor: 'pointer' }}
-                          title="Edit Qty"
-                        >
-                          <Edit3 size={13} />
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => handleDeleteEntry(e)}
-                          style={{ padding: '5px', borderRadius: '7px', border: '1px solid var(--status-rose-border)', background: 'var(--status-rose-bg)', color: 'var(--status-rose)', cursor: 'pointer' }}
-                          title="Hapus"
-                        >
-                          <Trash2 size={13} />
-                        </button>
-                      </div>
-                    )}
-                  </div>
-                );
-              })}
-            </div>
-            {historyTotalPages > 1 && (
+            {/* History Cards */}
+            {filteredEntries.length === 0 ? (
               <div
                 style={{
-                  padding: '10px 14px',
-                  borderTop: '1px solid var(--border-default)',
-                  background: 'var(--bg-card-subtle)',
-                  display: 'flex',
-                  alignItems: 'center',
-                  justifyContent: 'space-between',
-                  gap: '8px',
-                  flexWrap: 'wrap',
-                  fontSize: '0.75rem',
+                  padding: '28px 16px',
+                  borderRadius: '16px',
+                  border: '1.5px dashed var(--border-strong)',
+                  textAlign: 'center',
+                  fontSize: '12.5px',
                   color: 'var(--text-muted)'
                 }}
               >
-                <span>
-                  Menampilkan {(safeHistoryPage - 1) * HISTORY_PAGE_SIZE + 1}–
-                  {Math.min(safeHistoryPage * HISTORY_PAGE_SIZE, filteredEntries.length)} dari {filteredEntries.length}
-                </span>
-                <div style={{ display: 'inline-flex', alignItems: 'center', gap: '6px' }}>
-                  <button
-                    type="button"
-                    disabled={safeHistoryPage <= 1}
-                    onClick={() => setHistoryPage((p) => Math.max(1, p - 1))}
+                {entries.length === 0
+                  ? `Belum ada riwayat input untuk ${activeSheet} (${warehouseCode}).`
+                  : `Tidak ada riwayat cocok dengan "${historySearch}".`}
+              </div>
+            ) : (
+              <>
+                <div style={{ display: 'flex', flexDirection: 'column', gap: '10px' }}>
+                  {pagedEntries.map((e) => {
+                    const isEditing = editingId === e.id;
+                    return (
+                      <div key={e.id} className="so-history-card">
+                        <div style={{ display: 'flex', alignItems: 'flex-start', justifyContent: 'space-between', gap: '12px' }}>
+                          <div style={{ flex: 1, minWidth: 0 }}>
+                            <div className="so-clamp-2" style={{ fontSize: '13px', fontWeight: 700, color: 'var(--text-primary)', lineHeight: 1.35 }}>
+                              {e.product_name}
+                            </div>
+
+                            <div style={{ display: 'flex', alignItems: 'center', flexWrap: 'wrap', gap: '5px', marginTop: '4px' }}>
+                              {e.is_manual && (
+                                <span style={{ fontSize: '10px', fontWeight: 700, padding: '1px 6px', borderRadius: '999px', background: 'var(--status-amber-bg)', color: 'var(--status-amber)', border: '1px solid var(--status-amber-border)' }}>
+                                  MANUAL
+                                </span>
+                              )}
+                              {e.roll_count > 1 && (
+                                <span style={{ fontSize: '10px', fontWeight: 700, padding: '1px 6px', borderRadius: '999px', background: 'var(--status-indigo-bg)', color: 'var(--status-indigo)', border: '1px solid var(--status-indigo-border)' }}>
+                                  {e.roll_count} roll
+                                </span>
+                              )}
+                            </div>
+
+                            <div style={{ fontSize: '11.5px', color: 'var(--text-muted)', marginTop: '4px', lineHeight: 1.4 }}>
+                              Oleh <strong style={{ color: 'var(--text-secondary)' }}>{e.counter_name}</strong> • {formatTimeWib(e.created_at)}
+                              {e.lot_name ? ` • Lot: ${e.lot_name}` : ''}
+                              {e.area_note ? ` • ${e.area_note}` : ''}
+                            </div>
+                          </div>
+
+                          <div style={{ textAlign: 'right', flexShrink: 0 }}>
+                            <div style={{ fontSize: '16px', fontWeight: 800, color: 'var(--text-primary)', fontVariantNumeric: 'tabular-nums', lineHeight: 1.2 }}>
+                              {formatNum(e.qty)}{' '}
+                              <span style={{ fontSize: '11px', fontWeight: 600, color: 'var(--text-muted)' }}>{e.uom}</span>
+                            </div>
+                            {e.sheet_synced && (
+                              <span
+                                style={{
+                                  display: 'inline-block',
+                                  marginTop: '4px',
+                                  padding: '1px 7px',
+                                  borderRadius: '999px',
+                                  fontSize: '10px',
+                                  fontWeight: 700,
+                                  background: 'var(--status-emerald-bg)',
+                                  color: 'var(--status-emerald)',
+                                  border: '1px solid var(--status-emerald-border)'
+                                }}
+                              >
+                                ✓ Sheets
+                              </span>
+                            )}
+                          </div>
+                        </div>
+
+                        {/* Inline Edit or Compact Action Row */}
+                        {isEditing ? (
+                          <div style={{ display: 'flex', alignItems: 'center', gap: '6px', marginTop: '10px', paddingTop: '10px', borderTop: '1px solid var(--border-subtle)', flexWrap: 'wrap' }}>
+                            <input
+                              type="number"
+                              step="any"
+                              value={editQty}
+                              onChange={(ev) => setEditQty(ev.target.value)}
+                              style={{ width: '88px', padding: '6px 8px', borderRadius: '8px', border: '1px solid var(--status-indigo)', background: 'var(--bg-input)', color: 'var(--text-primary)', fontSize: '13px', fontWeight: 700 }}
+                            />
+                            <input
+                              type="text"
+                              value={editNote}
+                              onChange={(ev) => setEditNote(ev.target.value)}
+                              placeholder="Catatan / Rak"
+                              style={{ flex: 1, minWidth: '110px', padding: '6px 8px', borderRadius: '8px', border: '1px solid var(--border-strong)', background: 'var(--bg-input)', color: 'var(--text-primary)', fontSize: '12.5px' }}
+                            />
+                            <button
+                              type="button"
+                              onClick={() => handleSaveEdit(e.id)}
+                              style={{ padding: '6px 10px', borderRadius: '8px', border: 'none', background: '#10b981', color: '#fff', cursor: 'pointer', display: 'inline-flex', alignItems: 'center', gap: '4px', fontSize: '12px', fontWeight: 600 }}
+                            >
+                              <Check size={14} />
+                              Simpan
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => setEditingId(null)}
+                              style={{ padding: '6px 8px', borderRadius: '8px', border: '1px solid var(--border-default)', background: 'var(--bg-card-subtle)', color: 'var(--text-muted)', cursor: 'pointer' }}
+                            >
+                              <X size={14} />
+                            </button>
+                          </div>
+                        ) : (
+                          <div style={{ display: 'flex', alignItems: 'center', gap: '12px', marginTop: '8px', paddingTop: '8px', borderTop: '1px solid var(--border-subtle)' }}>
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setEditingId(e.id);
+                                setEditQty(String(e.qty));
+                                setEditNote(e.area_note || '');
+                              }}
+                              style={{
+                                display: 'inline-flex',
+                                alignItems: 'center',
+                                gap: '4px',
+                                fontSize: '11.5px',
+                                fontWeight: 600,
+                                color: 'var(--text-secondary)',
+                                background: 'transparent',
+                                border: 'none',
+                                padding: '2px 0',
+                                cursor: 'pointer'
+                              }}
+                            >
+                              <Edit3 size={12} />
+                              Edit Qty
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => handleDeleteEntry(e)}
+                              style={{
+                                display: 'inline-flex',
+                                alignItems: 'center',
+                                gap: '4px',
+                                fontSize: '11.5px',
+                                fontWeight: 600,
+                                color: 'var(--status-rose)',
+                                background: 'transparent',
+                                border: 'none',
+                                padding: '2px 0',
+                                cursor: 'pointer'
+                              }}
+                            >
+                              <Trash2 size={12} />
+                              Hapus
+                            </button>
+                          </div>
+                        )}
+                      </div>
+                    );
+                  })}
+                </div>
+
+                {/* Pagination */}
+                {historyTotalPages > 1 && (
+                  <div
                     style={{
-                      display: 'inline-flex',
-                      alignItems: 'center',
-                      gap: '3px',
-                      padding: '5px 9px',
-                      borderRadius: '7px',
+                      padding: '10px 12px',
+                      borderRadius: '14px',
                       border: '1px solid var(--border-default)',
                       background: 'var(--bg-card)',
-                      color: 'var(--text-primary)',
-                      fontSize: '0.74rem',
-                      fontWeight: 600,
-                      cursor: safeHistoryPage <= 1 ? 'not-allowed' : 'pointer',
-                      opacity: safeHistoryPage <= 1 ? 0.45 : 1
-                    }}
-                  >
-                    <ChevronLeft size={14} />
-                    Prev
-                  </button>
-                  <span style={{ fontWeight: 700, color: 'var(--text-primary)', padding: '0 4px' }}>
-                    Hal {safeHistoryPage} / {historyTotalPages}
-                  </span>
-                  <button
-                    type="button"
-                    disabled={safeHistoryPage >= historyTotalPages}
-                    onClick={() => setHistoryPage((p) => Math.min(historyTotalPages, p + 1))}
-                    style={{
-                      display: 'inline-flex',
+                      display: 'flex',
                       alignItems: 'center',
-                      gap: '3px',
-                      padding: '5px 9px',
-                      borderRadius: '7px',
-                      border: '1px solid var(--border-default)',
-                      background: 'var(--bg-card)',
-                      color: 'var(--text-primary)',
-                      fontSize: '0.74rem',
-                      fontWeight: 600,
-                      cursor: safeHistoryPage >= historyTotalPages ? 'not-allowed' : 'pointer',
-                      opacity: safeHistoryPage >= historyTotalPages ? 0.45 : 1
+                      justifyContent: 'space-between',
+                      gap: '8px',
+                      fontSize: '12px',
+                      color: 'var(--text-muted)'
                     }}
                   >
-                    Next
-                    <ChevronRight size={14} />
-                  </button>
+                    <span>
+                      {(safeHistoryPage - 1) * HISTORY_PAGE_SIZE + 1}–
+                      {Math.min(safeHistoryPage * HISTORY_PAGE_SIZE, filteredEntries.length)} / {filteredEntries.length}
+                    </span>
+                    <div style={{ display: 'inline-flex', alignItems: 'center', gap: '6px' }}>
+                      <button
+                        type="button"
+                        disabled={safeHistoryPage <= 1}
+                        onClick={() => setHistoryPage((p) => Math.max(1, p - 1))}
+                        style={{
+                          display: 'inline-flex',
+                          alignItems: 'center',
+                          gap: '2px',
+                          padding: '5px 9px',
+                          borderRadius: '8px',
+                          border: '1px solid var(--border-default)',
+                          background: 'var(--bg-card-subtle)',
+                          color: 'var(--text-primary)',
+                          fontSize: '12px',
+                          fontWeight: 600,
+                          cursor: safeHistoryPage <= 1 ? 'not-allowed' : 'pointer',
+                          opacity: safeHistoryPage <= 1 ? 0.45 : 1
+                        }}
+                      >
+                        <ChevronLeft size={14} />
+                        Prev
+                      </button>
+                      <span style={{ fontWeight: 700, color: 'var(--text-primary)' }}>
+                        {safeHistoryPage}/{historyTotalPages}
+                      </span>
+                      <button
+                        type="button"
+                        disabled={safeHistoryPage >= historyTotalPages}
+                        onClick={() => setHistoryPage((p) => Math.min(historyTotalPages, p + 1))}
+                        style={{
+                          display: 'inline-flex',
+                          alignItems: 'center',
+                          gap: '2px',
+                          padding: '5px 9px',
+                          borderRadius: '8px',
+                          border: '1px solid var(--border-default)',
+                          background: 'var(--bg-card-subtle)',
+                          color: 'var(--text-primary)',
+                          fontSize: '12px',
+                          fontWeight: 600,
+                          cursor: safeHistoryPage >= historyTotalPages ? 'not-allowed' : 'pointer',
+                          opacity: safeHistoryPage >= historyTotalPages ? 0.45 : 1
+                        }}
+                      >
+                        Next
+                        <ChevronRight size={14} />
+                      </button>
+                    </div>
+                  </div>
+                )}
+              </>
+            )}
+          </section>
+        </main>
+      </div>
+
+      {/* MODAL: PENGATURAN SESI INPUT (PETUGAS & GUDANG) */}
+      {sessionModalOpen && (
+        <div
+          className="so-modal-backdrop"
+          onClick={() => counterName.trim() && setSessionModalOpen(false)}
+        >
+          <form
+            onSubmit={handleSaveSession}
+            className="so-modal-sheet so-slide-up"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
+              <div>
+                <h3 style={{ margin: 0, fontSize: '16px', fontWeight: 700, color: 'var(--text-primary)' }}>
+                  Pengaturan Sesi Input
+                </h3>
+                <p style={{ margin: '2px 0 0', fontSize: '12px', color: 'var(--text-muted)' }}>
+                  Ubah nama petugas atau lokasi gudang aktif
+                </p>
+              </div>
+              {counterName.trim() && (
+                <button
+                  type="button"
+                  onClick={() => setSessionModalOpen(false)}
+                  style={{
+                    width: '32px',
+                    height: '32px',
+                    borderRadius: '8px',
+                    border: 'none',
+                    background: 'transparent',
+                    color: 'var(--text-muted)',
+                    display: 'flex',
+                    alignItems: 'center',
+                    justifyContent: 'center',
+                    cursor: 'pointer'
+                  }}
+                >
+                  <X size={18} />
+                </button>
+              )}
+            </div>
+
+            <div style={{ display: 'flex', flexDirection: 'column', gap: '12px' }}>
+              <div>
+                <label style={{ display: 'block', fontSize: '12px', fontWeight: 600, color: 'var(--text-secondary)', marginBottom: '6px' }}>
+                  Nama Petugas Penginput
+                </label>
+                <input
+                  type="text"
+                  autoFocus
+                  value={draftName}
+                  onChange={(e) => setDraftName(e.target.value)}
+                  placeholder="Masukkan nama petugas (misal: Caca / Budi)..."
+                  className="so-field-input"
+                />
+              </div>
+
+              <div>
+                <label style={{ display: 'block', fontSize: '12px', fontWeight: 600, color: 'var(--text-secondary)', marginBottom: '6px' }}>
+                  Pilih Gudang
+                </label>
+                <div style={{ display: 'grid', gridTemplateColumns: 'repeat(3, 1fr)', gap: '8px' }}>
+                  {SO_WAREHOUSES.map((w) => {
+                    const active = draftWarehouse === w.code;
+                    return (
+                      <button
+                        key={w.code}
+                        type="button"
+                        onClick={() => setDraftWarehouse(w.code)}
+                        style={{
+                          padding: '10px 6px',
+                          borderRadius: '12px',
+                          border: active ? '2px solid #4f46e5' : '1px solid var(--border-default)',
+                          background: active ? 'var(--status-indigo-bg)' : 'var(--bg-card-subtle)',
+                          color: active ? 'var(--status-indigo)' : 'var(--text-secondary)',
+                          fontWeight: active ? 800 : 600,
+                          fontSize: '12.5px',
+                          cursor: 'pointer',
+                          textAlign: 'center'
+                        }}
+                      >
+                        <div>{w.code}</div>
+                        <div style={{ fontSize: '10px', fontWeight: 500, opacity: 0.8, marginTop: '2px' }}>
+                          {w.name.replace('Gudang ', '')}
+                        </div>
+                      </button>
+                    );
+                  })}
                 </div>
               </div>
-            )}
-            </>
-          )}
-        </section>
-      </main>
+            </div>
+
+            <button type="submit" className="so-save-btn" style={{ height: '44px' }}>
+              Simpan Sesi
+            </button>
+          </form>
+        </div>
+      )}
+
+      {/* FLOATING TOAST NOTIFICATION */}
+      {toast && (
+        <div className="so-toast-wrap">
+          <div
+            className="so-slide-up"
+            style={{
+              display: 'inline-flex',
+              alignItems: 'center',
+              gap: '8px',
+              padding: '10px 14px',
+              borderRadius: '999px',
+              fontSize: '12.5px',
+              fontWeight: 600,
+              boxShadow: '0 10px 28px rgba(15, 23, 42, 0.25)',
+              background: toast.type === 'error' ? '#e11d48' : '#059669',
+              color: '#ffffff'
+            }}
+          >
+            {toast.type === 'error' ? <AlertTriangle size={15} /> : <CheckCircle2 size={15} />}
+            <span>{toast.text}</span>
+          </div>
+        </div>
+      )}
     </div>
   );
 }
