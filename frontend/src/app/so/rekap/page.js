@@ -63,6 +63,8 @@ function getTodayWib() {
 }
 
 export default function StockOpnameRecapPage() {
+  // 2 main views: 'total' (Rekapan Total / Step 1 Accounting) vs 'approved' (Rekapan Sudah ACC Accounting / Step 2 Gudang)
+  const [activeRecapTab, setActiveRecapTab] = useState('total');
   const [filterWarehouse, setFilterWarehouse] = useState('');
   const [filterSheet, setFilterSheet] = useState('');
   const [filterStatus, setFilterStatus] = useState('');
@@ -175,6 +177,11 @@ export default function StockOpnameRecapPage() {
 
   useEffect(() => {
     setPage(1);
+    setSelectedKeys([]);
+  }, [activeRecapTab]);
+
+  useEffect(() => {
+    setPage(1);
   }, [filterWarehouse, filterSheet, filterStatus, searchQuery, onlyDiff, pageSize]);
 
   const statusCounts = useMemo(() => {
@@ -187,9 +194,44 @@ export default function StockOpnameRecapPage() {
     return counts;
   }, [recaps]);
 
+  const approvedTotalCount = statusCounts.checked + statusCounts.uploaded;
+
+  const baseTabRecaps = useMemo(() => {
+    if (activeRecapTab === 'approved') {
+      return recaps.filter(
+        (r) => r.approval_status === 'checked' || r.approval_status === 'uploaded'
+      );
+    }
+    return recaps;
+  }, [recaps, activeRecapTab]);
+
+  const tabValuationSummary = useMemo(() => {
+    let totalFisik = 0;
+    let bahanBakuNet = 0;
+    let barangJadiNet = 0;
+    let totalLoss = 0;
+    let totalGain = 0;
+    for (const r of baseTabRecaps) {
+      totalFisik += Number(r.total_qty || 0);
+      const val = Number(r.diff_value || 0);
+      if (r.inv_account_code === '1171') bahanBakuNet += val;
+      else barangJadiNet += val;
+      if (val < 0) totalLoss += Math.abs(val);
+      if (val > 0) totalGain += val;
+    }
+    return {
+      count: baseTabRecaps.length,
+      totalFisik: Math.round(totalFisik * 1000) / 1000,
+      bahanBakuNet: Math.round(bahanBakuNet),
+      barangJadiNet: Math.round(barangJadiNet),
+      totalLoss: Math.round(totalLoss),
+      totalGain: Math.round(totalGain)
+    };
+  }, [baseTabRecaps]);
+
   const filteredRecaps = useMemo(() => {
     const tokens = searchQuery.trim().toLowerCase().split(/\s+/).filter(Boolean);
-    return recaps.filter((r) => {
+    return baseTabRecaps.filter((r) => {
       if (filterStatus && (r.approval_status || 'pending') !== filterStatus) {
         return false;
       }
@@ -206,7 +248,7 @@ export default function StockOpnameRecapPage() {
       }
       return true;
     });
-  }, [recaps, filterStatus, searchQuery, onlyDiff]);
+  }, [baseTabRecaps, filterStatus, searchQuery, onlyDiff]);
 
   const totalPages = Math.max(1, Math.ceil(filteredRecaps.length / pageSize));
   const safePage = Math.min(page, totalPages);
@@ -505,7 +547,8 @@ export default function StockOpnameRecapPage() {
     const url = URL.createObjectURL(blob);
     const a = document.createElement('a');
     a.href = url;
-    a.download = `Rekap_Stock_Opname_${filterWarehouse || 'ALL'}_${new Date().toISOString().slice(0, 10)}.csv`;
+    const prefix = activeRecapTab === 'approved' ? 'Rekap_ACC_Accounting_SO' : 'Rekap_Total_SO';
+    a.download = `${prefix}_${filterWarehouse || 'ALL'}_${new Date().toISOString().slice(0, 10)}.csv`;
     document.body.appendChild(a);
     a.click();
     document.body.removeChild(a);
@@ -590,7 +633,7 @@ export default function StockOpnameRecapPage() {
             <button
               type="button"
               onClick={handleExportCsv}
-              disabled={recaps.length === 0}
+              disabled={filteredRecaps.length === 0}
               style={{
                 display: 'inline-flex',
                 alignItems: 'center',
@@ -603,12 +646,12 @@ export default function StockOpnameRecapPage() {
                 color: 'var(--so-text)',
                 fontSize: '0.78rem',
                 fontWeight: 600,
-                cursor: recaps.length === 0 ? 'not-allowed' : 'pointer',
-                opacity: recaps.length === 0 ? 0.5 : 1
+                cursor: filteredRecaps.length === 0 ? 'not-allowed' : 'pointer',
+                opacity: filteredRecaps.length === 0 ? 0.5 : 1
               }}
             >
               <Download size={14} />
-              <span>Export CSV</span>
+              <span>{activeRecapTab === 'approved' ? 'Export CSV (ACC)' : 'Export CSV (Total)'}</span>
             </button>
             <button
               type="button"
@@ -637,9 +680,158 @@ export default function StockOpnameRecapPage() {
       </header>
 
       <main style={{ maxWidth: '1240px', margin: '0 auto', padding: '16px', display: 'flex', flexDirection: 'column', gap: '14px' }}>
-        {/* 2-STEP WORKFLOW PANELS */}
-        <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(330px, 1fr))', gap: '14px' }}>
-          {/* STEP 1: ACCOUNTING CHECK & AUTO DRAFT JE */}
+        {/* 2-TAB SWITCHER: 1. REKAPAN TOTAL | 2. REKAPAN SUDAH ACC ACCOUNTING */}
+        <section
+          style={{
+            background: 'var(--so-surface)',
+            border: '1px solid var(--so-border)',
+            borderRadius: '12px',
+            padding: '6px',
+            display: 'grid',
+            gridTemplateColumns: 'repeat(auto-fit, minmax(230px, 1fr))',
+            gap: '6px'
+          }}
+        >
+          <button
+            type="button"
+            onClick={() => {
+              setActiveRecapTab('total');
+              setFilterStatus('');
+            }}
+            style={{
+              padding: '10px 14px',
+              borderRadius: '9px',
+              border: activeRecapTab === 'total' ? '1.5px solid var(--so-accent-bg)' : '1px solid transparent',
+              background: activeRecapTab === 'total' ? 'var(--so-accent-bg)' : 'transparent',
+              color: activeRecapTab === 'total' ? 'var(--so-accent-text)' : 'var(--so-text-2)',
+              cursor: 'pointer',
+              display: 'flex',
+              alignItems: 'center',
+              justifyContent: 'space-between',
+              gap: '8px',
+              textAlign: 'left',
+              transition: 'all 0.14s ease'
+            }}
+          >
+            <div>
+              <div style={{ fontSize: '0.84rem', fontWeight: 700 }}>1. Rekapan Total (Step 1 Accounting)</div>
+              <div style={{ fontSize: '0.7rem', opacity: 0.78 }}>
+                Semua hasil hitung fisik · Cek &amp; buat Draft JE Accounting
+              </div>
+            </div>
+            <span
+              style={{
+                padding: '3px 9px',
+                borderRadius: '999px',
+                fontSize: '0.73rem',
+                fontWeight: 800,
+                background: activeRecapTab === 'total' ? 'rgba(255,255,255,0.18)' : 'var(--so-list-bg)',
+                color: activeRecapTab === 'total' ? 'var(--so-accent-text)' : 'var(--so-text)'
+              }}
+            >
+              {recaps.length} SKU
+            </span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => {
+              setActiveRecapTab('approved');
+              setFilterStatus('');
+            }}
+            style={{
+              padding: '10px 14px',
+              borderRadius: '9px',
+              border: activeRecapTab === 'approved' ? '1.5px solid var(--so-green)' : '1px solid transparent',
+              background: activeRecapTab === 'approved' ? 'var(--so-green)' : 'transparent',
+              color: activeRecapTab === 'approved' ? '#ffffff' : 'var(--so-text-2)',
+              cursor: 'pointer',
+              display: 'flex',
+              alignItems: 'center',
+              justifyContent: 'space-between',
+              gap: '8px',
+              textAlign: 'left',
+              transition: 'all 0.14s ease'
+            }}
+          >
+            <div>
+              <div style={{ fontSize: '0.84rem', fontWeight: 700 }}>2. Rekapan Sudah ACC Accounting (Step 2 Gudang)</div>
+              <div style={{ fontSize: '0.7rem', opacity: 0.85 }}>
+                Khusus SKU yang sudah di-ACC · Siap isi Counted ke Odoo
+              </div>
+            </div>
+            <span
+              style={{
+                padding: '3px 9px',
+                borderRadius: '999px',
+                fontSize: '0.73rem',
+                fontWeight: 800,
+                background: activeRecapTab === 'approved' ? 'rgba(255,255,255,0.22)' : 'var(--so-green-bg)',
+                color: activeRecapTab === 'approved' ? '#ffffff' : 'var(--so-green)'
+              }}
+            >
+              {approvedTotalCount} SKU
+            </span>
+          </button>
+        </section>
+
+        {/* RINGKASAN ANGKA UNTUK TAB AKTIF */}
+        <section
+          style={{
+            display: 'grid',
+            gridTemplateColumns: 'repeat(auto-fit, minmax(155px, 1fr))',
+            gap: '8px'
+          }}
+        >
+          <div style={{ background: 'var(--so-surface)', border: '1px solid var(--so-border)', borderRadius: '10px', padding: '10px 12px' }}>
+            <div style={{ fontSize: '0.68rem', fontWeight: 600, color: 'var(--so-text-muted)', textTransform: 'uppercase' }}>
+              {activeRecapTab === 'approved' ? 'SKU Sudah ACC' : 'Total SKU Terhitung'}
+            </div>
+            <div style={{ fontSize: '1.05rem', fontWeight: 800, color: 'var(--so-text)', marginTop: '2px' }}>
+              {formatNum(tabValuationSummary.count)} <span style={{ fontSize: '0.72rem', fontWeight: 600, color: 'var(--so-text-muted)' }}>({formatNum(tabValuationSummary.totalFisik)} qty)</span>
+            </div>
+          </div>
+
+          <div style={{ background: 'var(--so-surface)', border: '1px solid var(--so-border)', borderRadius: '10px', padding: '10px 12px' }}>
+            <div style={{ fontSize: '0.68rem', fontWeight: 600, color: 'var(--so-text-muted)', textTransform: 'uppercase' }}>
+              1171 Bahan Baku (Net)
+            </div>
+            <div style={{ fontSize: '0.96rem', fontWeight: 800, color: 'var(--so-text)', marginTop: '2px', fontVariantNumeric: 'tabular-nums' }}>
+              {formatRp(tabValuationSummary.bahanBakuNet)}
+            </div>
+          </div>
+
+          <div style={{ background: 'var(--so-surface)', border: '1px solid var(--so-border)', borderRadius: '10px', padding: '10px 12px' }}>
+            <div style={{ fontSize: '0.68rem', fontWeight: 600, color: 'var(--so-text-muted)', textTransform: 'uppercase' }}>
+              1175 Barang Jadi (Net)
+            </div>
+            <div style={{ fontSize: '0.96rem', fontWeight: 800, color: 'var(--so-text)', marginTop: '2px', fontVariantNumeric: 'tabular-nums' }}>
+              {formatRp(tabValuationSummary.barangJadiNet)}
+            </div>
+          </div>
+
+          <div style={{ background: 'var(--so-surface)', border: '1px solid var(--so-border)', borderRadius: '10px', padding: '10px 12px' }}>
+            <div style={{ fontSize: '0.68rem', fontWeight: 600, color: 'var(--so-text-muted)', textTransform: 'uppercase' }}>
+              Total Diff Loss
+            </div>
+            <div style={{ fontSize: '0.96rem', fontWeight: 800, color: 'var(--so-red)', marginTop: '2px', fontVariantNumeric: 'tabular-nums' }}>
+              {formatRpPlain(tabValuationSummary.totalLoss)}
+            </div>
+          </div>
+
+          <div style={{ background: 'var(--so-surface)', border: '1px solid var(--so-border)', borderRadius: '10px', padding: '10px 12px' }}>
+            <div style={{ fontSize: '0.68rem', fontWeight: 600, color: 'var(--so-text-muted)', textTransform: 'uppercase' }}>
+              Total Diff Gain
+            </div>
+            <div style={{ fontSize: '0.96rem', fontWeight: 800, color: 'var(--so-green)', marginTop: '2px', fontVariantNumeric: 'tabular-nums' }}>
+              {formatRpPlain(tabValuationSummary.totalGain)}
+            </div>
+          </div>
+        </section>
+
+        {/* ACTION PANEL SESUAI TAB AKTIF */}
+        {activeRecapTab === 'total' ? (
+          /* STEP 1: ACCOUNTING CHECK & AUTO DRAFT JE */
           <section
             style={{
               background: 'var(--so-surface)',
@@ -907,12 +1099,12 @@ export default function StockOpnameRecapPage() {
               </div>
             )}
           </section>
-
-          {/* STEP 2: WAREHOUSE PHYSICAL INVENTORY UPLOAD (LOCKED UNTIL CHECKED!) */}
+        ) : (
+          /* STEP 2: WAREHOUSE PHYSICAL INVENTORY UPLOAD (KHUSUS TAB SUDAH ACC ACCOUNTING) */
           <section
             style={{
               background: 'var(--so-surface)',
-              border: '1px solid var(--so-border)',
+              border: '1px solid var(--so-green-border)',
               borderRadius: '12px',
               padding: '14px 16px',
               display: 'flex',
@@ -1096,7 +1288,7 @@ export default function StockOpnameRecapPage() {
               </div>
             )}
           </section>
-        </div>
+        )}
 
         {/* Status Koneksi Ringkas */}
         {refSheetMeta && (
@@ -1246,11 +1438,21 @@ export default function StockOpnameRecapPage() {
                   fontWeight: 600
                 }}
               >
-                <option value="">Semua Status Accounting</option>
-                <option value="pending">Belum Cek Accounting ({statusCounts.pending})</option>
-                <option value="checked">✓ Checked — Siap Upload ({statusCounts.checked})</option>
-                <option value="uploaded">✓ Sudah Upload Odoo ({statusCounts.uploaded})</option>
-                <option value="stale">⚠ Qty Berubah — Cek Ulang ({statusCounts.stale})</option>
+                {activeRecapTab === 'approved' ? (
+                  <>
+                    <option value="">Semua Status ACC ({approvedTotalCount})</option>
+                    <option value="checked">✓ Siap Upload Gudang ({statusCounts.checked})</option>
+                    <option value="uploaded">✓ Sudah Upload Odoo ({statusCounts.uploaded})</option>
+                  </>
+                ) : (
+                  <>
+                    <option value="">Semua Status Accounting</option>
+                    <option value="pending">Belum Cek Accounting ({statusCounts.pending})</option>
+                    <option value="checked">✓ Checked — Siap Upload ({statusCounts.checked})</option>
+                    <option value="uploaded">✓ Sudah Upload Odoo ({statusCounts.uploaded})</option>
+                    <option value="stale">⚠ Qty Berubah — Cek Ulang ({statusCounts.stale})</option>
+                  </>
+                )}
               </select>
 
               <label style={{ display: 'inline-flex', alignItems: 'center', gap: '5px', fontSize: '0.75rem', color: 'var(--so-text-2)', cursor: 'pointer' }}>
@@ -1324,9 +1526,11 @@ export default function StockOpnameRecapPage() {
                 ) : filteredRecaps.length === 0 ? (
                   <tr>
                     <td colSpan={refSheetConnected ? 13 : 10} style={{ padding: '28px', textAlign: 'center', color: 'var(--so-text-muted)' }}>
-                      {recaps.length === 0
-                        ? 'Belum ada data input Stock Opname pada filter ini.'
-                        : 'Tidak ada data cocok dengan pencarian / filter status.'}
+                      {activeRecapTab === 'approved' && approvedTotalCount === 0
+                        ? 'Belum ada SKU yang di-ACC Accounting. Buka tab "1. Rekapan Total" untuk proses cek & ACC Accounting terlebih dahulu.'
+                        : recaps.length === 0
+                          ? 'Belum ada data input Stock Opname pada filter ini.'
+                          : 'Tidak ada data cocok dengan pencarian / filter status.'}
                     </td>
                   </tr>
                 ) : (
