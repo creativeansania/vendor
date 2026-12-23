@@ -576,7 +576,8 @@ export default function StockOpnameRecapPage() {
               disabled={pushingOdoo || (selectedKeys.length === 0 && !zeroUncountedInSheet)}
               onClick={() => handlePushSelectedOdoo(false)}
               style={{
-                padding: '8px 14px',
+                flex: '1 1 220px',
+                padding: '9px 14px',
                 borderRadius: '9px',
                 border: '1px solid var(--status-indigo)',
                 background: 'var(--status-indigo-bg)',
@@ -595,7 +596,8 @@ export default function StockOpnameRecapPage() {
               disabled={pushingOdoo || (selectedKeys.length === 0 && !zeroUncountedInSheet)}
               onClick={() => handlePushSelectedOdoo(true)}
               style={{
-                padding: '8px 14px',
+                flex: '1 1 220px',
+                padding: '9px 14px',
                 borderRadius: '9px',
                 border: 'none',
                 background: '#d97706',
@@ -676,7 +678,7 @@ export default function StockOpnameRecapPage() {
                     border: '1px solid var(--border-strong)',
                     background: 'var(--bg-input)',
                     color: 'var(--text-primary)',
-                    fontSize: '0.8rem',
+                    fontSize: '0.94rem',
                     outline: 'none'
                   }}
                 />
@@ -731,6 +733,8 @@ export default function StockOpnameRecapPage() {
                 value={filterWarehouse}
                 onChange={(e) => setFilterWarehouse(e.target.value)}
                 style={{
+                  maxWidth: '100%',
+                  flex: '1 1 190px',
                   padding: '7px 10px',
                   borderRadius: '8px',
                   border: '1px solid var(--border-strong)',
@@ -750,6 +754,8 @@ export default function StockOpnameRecapPage() {
                 value={filterSheet}
                 onChange={(e) => setFilterSheet(e.target.value)}
                 style={{
+                  maxWidth: '100%',
+                  flex: '1 1 170px',
                   padding: '7px 10px',
                   borderRadius: '8px',
                   border: '1px solid var(--border-strong)',
@@ -801,8 +807,8 @@ export default function StockOpnameRecapPage() {
             </div>
           </div>
 
-          <div style={{ overflowX: 'auto' }}>
-            <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: '0.78rem', textAlign: 'left' }}>
+          <div style={{ overflowX: 'auto', WebkitOverflowScrolling: 'touch' }}>
+            <table style={{ width: '100%', minWidth: refSheetConnected ? '900px' : '720px', borderCollapse: 'collapse', fontSize: '0.78rem', textAlign: 'left' }}>
               <thead>
                 <tr style={{ background: 'var(--bg-card-subtle)', borderBottom: '1px solid var(--border-default)', color: 'var(--text-muted)', fontSize: '0.7rem', textTransform: 'uppercase' }}>
                   <th style={{ padding: '10px 10px 10px 14px', width: '36px' }}>

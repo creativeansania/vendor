@@ -539,7 +539,7 @@ export default function StockOpnameInputPage() {
                 borderRadius: '9px',
                 border: counterName.trim() ? '1.5px solid var(--status-indigo-border)' : '1.5px solid var(--status-rose-border)',
                 background: 'var(--bg-input)',
-                fontSize: '0.86rem',
+                fontSize: '1rem',
                 fontWeight: 600,
                 color: 'var(--text-primary)',
                 outline: 'none'
@@ -739,7 +739,7 @@ export default function StockOpnameInputPage() {
                     borderRadius: '9px',
                     border: '1px solid var(--border-strong)',
                     background: 'var(--bg-input)',
-                    fontSize: '0.84rem',
+                    fontSize: '1rem',
                     color: 'var(--text-primary)',
                     outline: 'none'
                   }}
@@ -839,7 +839,7 @@ export default function StockOpnameInputPage() {
               </div>
             </div>
           ) : (
-            <div style={{ display: 'grid', gridTemplateColumns: '2fr 1fr', gap: '10px' }}>
+            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(170px, 1fr))', gap: '10px' }}>
               <div>
                 <label style={{ display: 'block', fontSize: '0.74rem', fontWeight: 700, color: 'var(--text-secondary)', marginBottom: '4px' }}>
                   Nama Produk &amp; Variant (Tulis Manual)
@@ -855,7 +855,7 @@ export default function StockOpnameInputPage() {
                     borderRadius: '9px',
                     border: '1px solid var(--status-amber-border)',
                     background: 'var(--status-amber-bg)',
-                    fontSize: '0.84rem',
+                    fontSize: '1rem',
                     color: 'var(--text-primary)'
                   }}
                 />
@@ -873,7 +873,7 @@ export default function StockOpnameInputPage() {
                     borderRadius: '9px',
                     border: '1px solid var(--border-strong)',
                     background: 'var(--bg-input)',
-                    fontSize: '0.84rem',
+                    fontSize: '1rem',
                     color: 'var(--text-primary)'
                   }}
                 >
@@ -1027,7 +1027,7 @@ export default function StockOpnameInputPage() {
                       borderRadius: '9px',
                       border: isLotTrackedProduct ? '1px solid var(--status-amber-border)' : '1px solid var(--border-strong)',
                       background: 'var(--bg-input)',
-                      fontSize: '0.84rem',
+                      fontSize: '1rem',
                       color: 'var(--text-primary)'
                     }}
                   />
@@ -1102,7 +1102,7 @@ export default function StockOpnameInputPage() {
                     borderRadius: '9px',
                     border: '1px solid var(--border-strong)',
                     background: 'var(--bg-input)',
-                    fontSize: '0.84rem',
+                    fontSize: '1rem',
                     color: 'var(--text-primary)'
                   }}
                 />
@@ -1166,7 +1166,7 @@ export default function StockOpnameInputPage() {
             </div>
 
             <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
-              <div style={{ position: 'relative' }}>
+              <div style={{ position: 'relative', flex: '1 1 150px', minWidth: '130px' }}>
                 <Search size={13} style={{ position: 'absolute', left: '8px', top: '50%', transform: 'translateY(-50%)', color: 'var(--text-muted)' }} />
                 <input
                   type="text"
@@ -1174,13 +1174,13 @@ export default function StockOpnameInputPage() {
                   onChange={(e) => setHistorySearch(e.target.value)}
                   placeholder="Cari riwayat..."
                   style={{
-                    width: '150px',
-                    padding: '5px 8px 5px 26px',
+                    width: '100%',
+                    padding: '6px 8px 6px 26px',
                     borderRadius: '8px',
                     border: '1px solid var(--border-strong)',
                     background: 'var(--bg-input)',
                     color: 'var(--text-primary)',
-                    fontSize: '0.74rem',
+                    fontSize: '0.88rem',
                     outline: 'none'
                   }}
                 />
