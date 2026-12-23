@@ -1441,7 +1441,7 @@ export default function StockOpnameInputPage() {
                         style={{
                           padding: '9px 10px',
                           borderRadius: '10px',
-                          background: 'var(--so-list-bg)',
+                          background: 'var(--so-surface-subtle)',
                           border: '1px solid var(--so-border)',
                           display: 'flex',
                           flexWrap: 'wrap',

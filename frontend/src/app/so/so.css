@@ -627,13 +627,13 @@ html.dark .so-viewport {
   to { transform: rotate(360deg); }
 }
 
-/* Split Two-Box Roll Chip: [#1][ 20 ] */
+/* Split Two-Box Roll Chip: [#1][ 20 ] — High-contrast dark index + crisp value */
 .so-roll-chip {
   display: inline-flex;
   align-items: stretch;
   border-radius: 7px;
   overflow: hidden;
-  border: 1px solid var(--so-border-strong);
+  border: 1px solid #27272a;
   line-height: 1;
 }
 
@@ -641,12 +641,11 @@ html.dark .so-viewport {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  padding: 3px 6px;
+  padding: 4px 6px;
   font-size: 10px;
   font-weight: 700;
-  background: var(--so-list-hover);
-  color: var(--so-text-muted);
-  border-right: 1px solid var(--so-border-strong);
+  background: #27272a;
+  color: #fafafa;
   font-variant-numeric: tabular-nums;
 }
 
@@ -654,12 +653,29 @@ html.dark .so-viewport {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  padding: 3px 8px;
+  padding: 4px 8px;
   font-size: 12.5px;
   font-weight: 800;
-  background: var(--so-surface);
-  color: var(--so-text);
+  background: #ffffff;
+  color: #09090b;
   font-variant-numeric: tabular-nums;
+}
+
+[data-theme="dark"] .so-roll-chip,
+html.dark .so-roll-chip {
+  border-color: #52525b;
+}
+
+[data-theme="dark"] .so-roll-idx,
+html.dark .so-roll-idx {
+  background: #3f3f46;
+  color: #fafafa;
+}
+
+[data-theme="dark"] .so-roll-val,
+html.dark .so-roll-val {
+  background: #09090b;
+  color: #fafafa;
 }
 
 /* Offline Queue Banner / Pill */
