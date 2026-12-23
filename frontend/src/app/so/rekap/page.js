@@ -16,12 +16,18 @@ import {
   Square,
   Search,
   ChevronLeft,
-  ChevronRight
+  ChevronRight,
+  ShieldCheck,
+  Lock,
+  FileCheck2
 } from 'lucide-react';
 import ThemeToggle from '@/components/ThemeToggle';
 import {
   SO_WAREHOUSES,
-  SO_SHEETS
+  SO_SHEETS,
+  SO_LOSS_ACCOUNT_OPTIONS,
+  SO_GAIN_ACCOUNT_OPTIONS,
+  SO_JOURNAL_OPTIONS
 } from '@/lib/services/stockOpname/stockOpnameConfig';
 import '../so.css';
 
@@ -32,14 +38,34 @@ function formatNum(val) {
   return new Intl.NumberFormat('id-ID', { maximumFractionDigits: 3 }).format(n);
 }
 
+function formatRp(val) {
+  if (val === null || val === undefined) return '—';
+  const n = Number(val);
+  if (!Number.isFinite(n)) return '—';
+  const sign = n > 0 ? '+' : n < 0 ? '-' : '';
+  return `${sign}Rp ${new Intl.NumberFormat('id-ID', { maximumFractionDigits: 0 }).format(Math.abs(n))}`;
+}
+
+function formatRpPlain(val) {
+  if (val === null || val === undefined) return '—';
+  const n = Number(val);
+  if (!Number.isFinite(n)) return '—';
+  return `Rp ${new Intl.NumberFormat('id-ID', { maximumFractionDigits: 0 }).format(n)}`;
+}
+
 function escapeCsv(val) {
   const s = String(val ?? '');
   return /[",\r\n]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s;
 }
 
+function getTodayWib() {
+  return new Date(Date.now() + 7 * 60 * 60 * 1000).toISOString().slice(0, 10);
+}
+
 export default function StockOpnameRecapPage() {
   const [filterWarehouse, setFilterWarehouse] = useState('');
   const [filterSheet, setFilterSheet] = useState('');
+  const [filterStatus, setFilterStatus] = useState('');
   const [searchQuery, setSearchQuery] = useState('');
   const [onlyDiff, setOnlyDiff] = useState(false);
   const [page, setPage] = useState(1);
@@ -59,74 +85,114 @@ export default function StockOpnameRecapPage() {
   const [refSheetMeta, setRefSheetMeta] = useState(null);
   const [syncingSheet, setSyncingSheet] = useState(false);
 
-  // Selectable Odoo Physical Inventory Upload (All Sheets)
+  // Shared table SKU selection
   const [selectedKeys, setSelectedKeys] = useState([]);
+
+  // STEP 1: Accounting Check & Draft JE state
+  const [checkerName, setCheckerName] = useState('');
+  const [accountingPin, setAccountingPin] = useState('');
+  const [lossAccountId, setLossAccountId] = useState(161);
+  const [gainAccountId, setGainAccountId] = useState(160);
+  const [journalId, setJournalId] = useState(16);
+  const [jeDate, setJeDate] = useState('');
+  const [checkingAccounting, setCheckingAccounting] = useState(false);
+  const [lastJeResult, setLastJeResult] = useState(null);
+
+  // STEP 2: Warehouse Physical Inventory Upload state (ONLY Checked SKUs!)
   const [zeroOtherLotsOnSelected, setZeroOtherLotsOnSelected] = useState(true);
   const [zeroUncountedInSheet, setZeroUncountedInSheet] = useState(false);
   const [pushingOdoo, setPushingOdoo] = useState(false);
   const [odooResult, setOdooResult] = useState(null);
 
-  // Floating toast (always visible even when scrolled down)
+  // Floating toast
   const [toast, setToast] = useState(null);
   const toastTimerRef = useRef(null);
   const showToast = useCallback((text, type = 'success') => {
     setToast({ text, type });
     if (toastTimerRef.current) clearTimeout(toastTimerRef.current);
-    toastTimerRef.current = setTimeout(() => setToast(null), 4000);
+    toastTimerRef.current = setTimeout(() => setToast(null), 4200);
   }, []);
 
-  const loadRecap = useCallback(async (forceRefreshRef = false) => {
-    setLoading(true);
+  useEffect(() => {
+    setJeDate(getTodayWib());
     try {
-      const qs = new URLSearchParams();
-      if (filterWarehouse) qs.set('warehouse', filterWarehouse);
-      if (filterSheet) qs.set('sheet', filterSheet);
-      if (includeOdoo) qs.set('include_odoo', '1');
-      if (!includeRefSheet) qs.set('include_ref', '0');
-      if (forceRefreshRef) qs.set('refresh_ref', '1');
+      const saved = localStorage.getItem('kss_so_accounting_checker') || '';
+      if (saved) setCheckerName(saved);
+    } catch {}
+  }, []);
 
-      const res = await fetch(`/api/stock-opname/recap?${qs.toString()}`, { cache: 'no-store' });
-      const json = await res.json();
-      if (!res.ok || !json.success) throw new Error(json.message || 'Gagal memuat rekap.');
+  const handleCheckerNameChange = (val) => {
+    setCheckerName(val);
+    try {
+      localStorage.setItem('kss_so_accounting_checker', val);
+    } catch {}
+  };
 
-      const loaded = json.recaps || [];
-      setRecaps(loaded);
-      setSummaryBySheet(json.summary_by_sheet || {});
-      setTotalEntries(json.total_entries || 0);
-      setSheetConnected(Boolean(json.sheet_connected));
-      setSheetViewUrl(json.google_sheet_view_url || '');
-      setRefSheetConnected(Boolean(json.ref_sheet_connected));
-      setRefSheetMeta(json.ref_sheet_meta || null);
+  const loadRecap = useCallback(
+    async (forceRefreshRef = false) => {
+      setLoading(true);
+      try {
+        const qs = new URLSearchParams();
+        if (filterWarehouse) qs.set('warehouse', filterWarehouse);
+        if (filterSheet) qs.set('sheet', filterSheet);
+        if (includeOdoo) qs.set('include_odoo', '1');
+        if (!includeRefSheet) qs.set('include_ref', '0');
+        if (forceRefreshRef) qs.set('refresh_ref', '1');
 
-      // Keep only selections still present in current filtered view
-      const validKeys = new Set(loaded.filter((r) => r.odoo_product_id).map((r) => r.key));
-      setSelectedKeys((prev) => prev.filter((k) => validKeys.has(k)));
-    } catch (err) {
-      showToast(err.message, 'error');
-    } finally {
-      setLoading(false);
-    }
-  }, [filterWarehouse, filterSheet, includeOdoo, includeRefSheet, showToast]);
+        const res = await fetch(`/api/stock-opname/recap?${qs.toString()}`, { cache: 'no-store' });
+        const json = await res.json();
+        if (!res.ok || !json.success) throw new Error(json.message || 'Gagal memuat rekap.');
+
+        const loaded = json.recaps || [];
+        setRecaps(loaded);
+        setSummaryBySheet(json.summary_by_sheet || {});
+        setTotalEntries(json.total_entries || 0);
+        setSheetConnected(Boolean(json.sheet_connected));
+        setSheetViewUrl(json.google_sheet_view_url || '');
+        setRefSheetConnected(Boolean(json.ref_sheet_connected));
+        setRefSheetMeta(json.ref_sheet_meta || null);
+
+        const validKeys = new Set(loaded.filter((r) => r.odoo_product_id).map((r) => r.key));
+        setSelectedKeys((prev) => prev.filter((k) => validKeys.has(k)));
+      } catch (err) {
+        showToast(err.message, 'error');
+      } finally {
+        setLoading(false);
+      }
+    },
+    [filterWarehouse, filterSheet, includeOdoo, includeRefSheet, showToast]
+  );
 
   useEffect(() => {
     loadRecap();
   }, [loadRecap]);
 
-  // Reset zeroUncountedInSheet if warehouse or sheet filter is cleared
   useEffect(() => {
     if (!filterWarehouse || !filterSheet) {
       setZeroUncountedInSheet(false);
     }
   }, [filterWarehouse, filterSheet]);
 
-  // Reset page when filters/search change
   useEffect(() => {
     setPage(1);
-  }, [filterWarehouse, filterSheet, searchQuery, onlyDiff, pageSize]);
+  }, [filterWarehouse, filterSheet, filterStatus, searchQuery, onlyDiff, pageSize]);
+
+  const statusCounts = useMemo(() => {
+    const counts = { pending: 0, checked: 0, uploaded: 0, stale: 0 };
+    for (const r of recaps) {
+      if (!r.odoo_product_id) continue;
+      const st = r.approval_status || 'pending';
+      if (counts[st] !== undefined) counts[st] += 1;
+    }
+    return counts;
+  }, [recaps]);
 
   const filteredRecaps = useMemo(() => {
     const tokens = searchQuery.trim().toLowerCase().split(/\s+/).filter(Boolean);
     return recaps.filter((r) => {
+      if (filterStatus && (r.approval_status || 'pending') !== filterStatus) {
+        return false;
+      }
       if (onlyDiff) {
         const hasDiff =
           (r.diff_qty !== null && r.diff_qty !== 0) ||
@@ -135,12 +201,12 @@ export default function StockOpnameRecapPage() {
         if (!hasDiff) return false;
       }
       if (tokens.length > 0) {
-        const hay = `${r.sheet} ${r.warehouse_code} ${r.sku} ${r.product_name} ${r.lot_name} ${(r.counters || []).join(' ')}`.toLowerCase();
+        const hay = `${r.sheet} ${r.warehouse_code} ${r.sku} ${r.product_name} ${r.lot_name} ${(r.counters || []).join(' ')} ${r.approval?.checked_by || ''} ${r.approval?.je_name || ''}`.toLowerCase();
         if (!tokens.every((t) => hay.includes(t))) return false;
       }
       return true;
     });
-  }, [recaps, searchQuery, onlyDiff]);
+  }, [recaps, filterStatus, searchQuery, onlyDiff]);
 
   const totalPages = Math.max(1, Math.ceil(filteredRecaps.length / pageSize));
   const safePage = Math.min(page, totalPages);
@@ -149,14 +215,49 @@ export default function StockOpnameRecapPage() {
     return filteredRecaps.slice(start, start + pageSize);
   }, [filteredRecaps, safePage, pageSize]);
 
-  const uploadableRecaps = useMemo(
+  const selectableRecaps = useMemo(
     () => filteredRecaps.filter((r) => Boolean(r.odoo_product_id)),
     [filteredRecaps]
   );
 
   const selectedKeySet = useMemo(() => new Set(selectedKeys), [selectedKeys]);
-  const allUploadableSelected =
-    uploadableRecaps.length > 0 && uploadableRecaps.every((r) => selectedKeySet.has(r.key));
+  const allSelectableSelected =
+    selectableRecaps.length > 0 && selectableRecaps.every((r) => selectedKeySet.has(r.key));
+
+  const selectedRows = useMemo(
+    () => recaps.filter((r) => selectedKeySet.has(r.key)),
+    [recaps, selectedKeySet]
+  );
+
+  const selectedValuation = useMemo(() => {
+    let bahanBakuNet = 0;
+    let barangJadiNet = 0;
+    let totalLoss = 0;
+    let totalGain = 0;
+    let approvedCount = 0;
+    let unapprovedCount = 0;
+
+    for (const r of selectedRows) {
+      if (r.can_upload_odoo) approvedCount += 1;
+      else unapprovedCount += 1;
+
+      const val = Number(r.diff_value || 0);
+      if (r.inv_account_code === '1171') bahanBakuNet += val;
+      else barangJadiNet += val;
+
+      if (val < 0) totalLoss += Math.abs(val);
+      if (val > 0) totalGain += val;
+    }
+
+    return {
+      bahanBakuNet: Math.round(bahanBakuNet),
+      barangJadiNet: Math.round(barangJadiNet),
+      totalLoss: Math.round(totalLoss),
+      totalGain: Math.round(totalGain),
+      approvedCount,
+      unapprovedCount
+    };
+  }, [selectedRows]);
 
   const toggleSelectKey = (key) => {
     setSelectedKeys((prev) =>
@@ -165,12 +266,18 @@ export default function StockOpnameRecapPage() {
   };
 
   const toggleSelectAll = () => {
-    if (allUploadableSelected) {
-      const visibleIds = new Set(uploadableRecaps.map((r) => r.key));
+    if (allSelectableSelected) {
+      const visibleIds = new Set(selectableRecaps.map((r) => r.key));
       setSelectedKeys((prev) => prev.filter((k) => !visibleIds.has(k)));
     } else {
-      setSelectedKeys((prev) => Array.from(new Set([...prev, ...uploadableRecaps.map((r) => r.key)])));
+      setSelectedKeys((prev) => Array.from(new Set([...prev, ...selectableRecaps.map((r) => r.key)])));
     }
+  };
+
+  const selectOnlyChecked = () => {
+    const checkedKeys = filteredRecaps.filter((r) => r.odoo_product_id && r.can_upload_odoo).map((r) => r.key);
+    setSelectedKeys(checkedKeys);
+    showToast(`${checkedKeys.length} SKU berstatus Checked Accounting dipilih.`, 'success');
   };
 
   const handleFullSyncSheet = async () => {
@@ -194,66 +301,126 @@ export default function StockOpnameRecapPage() {
     }
   };
 
-  const handleExportCsv = () => {
-    const headers = [
-      'Sheet',
-      'Gudang',
-      'Mode',
-      'SKU',
-      'Nama Produk - Variant',
-      'No. Lot / Roll',
-      'Total Hitung Fisik',
-      'Satuan',
-      'On Hand Odoo',
-      'Selisih (Fisik - Odoo)',
-      ...(refSheetConnected ? ['Stok Sheet 2027', 'Selisih (Fisik - Sheet)', 'Selisih (Odoo - Sheet)'] : []),
-      'Jumlah Input',
-      'Petugas'
-    ];
-    const rows = filteredRecaps.map((r) => [
-      r.sheet,
-      r.warehouse_code,
-      r.is_manual ? 'MANUAL' : 'ODOO',
-      r.sku,
-      r.product_name,
-      r.lot_name,
-      r.total_qty,
-      r.uom,
-      r.odoo_on_hand ?? '',
-      r.diff_qty ?? '',
-      ...(refSheetConnected ? [r.ref_sheet_stock ?? '', r.diff_ref_sheet ?? '', r.diff_odoo_vs_sheet ?? ''] : []),
-      r.entry_count,
-      (r.counters || []).join('; ')
-    ]);
-    const csv = '\uFEFF' + [headers, ...rows].map((r) => r.map(escapeCsv).join(',')).join('\r\n');
-    const blob = new Blob([csv], { type: 'text/csv;charset=utf-8;' });
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement('a');
-    a.href = url;
-    a.download = `Rekap_Stock_Opname_${filterWarehouse || 'ALL'}_${new Date().toISOString().slice(0, 10)}.csv`;
-    document.body.appendChild(a);
-    a.click();
-    document.body.removeChild(a);
-    URL.revokeObjectURL(url);
-  };
-
-  const handlePushSelectedOdoo = async (applyImmediately) => {
-    if (selectedKeys.length === 0 && !zeroUncountedInSheet) {
-      showToast('Centang minimal 1 produk di tabel rekap yang ingin di-upload ke Odoo.', 'error');
+  // STEP 1: Accounting Check + Optional Auto Draft JE
+  const handleAccountingCheck = async (createJe) => {
+    if (selectedKeys.length === 0) {
+      showToast('Centang minimal 1 SKU di tabel untuk diverifikasi Accounting.', 'error');
+      return;
+    }
+    if (!checkerName.trim()) {
+      showToast('Isi Nama Pemeriksa Accounting terlebih dahulu.', 'error');
+      return;
+    }
+    if (!accountingPin.trim()) {
+      showToast('Masukkan PIN Accounting terlebih dahulu.', 'error');
       return;
     }
 
-    const chosenRows = recaps.filter((r) => selectedKeySet.has(r.key));
-    const whSummary = Array.from(new Set(chosenRows.map((r) => r.warehouse_code))).join(', ') || filterWarehouse;
-    const sheetSummary = Array.from(new Set(chosenRows.map((r) => r.sheet))).join(', ') || filterSheet;
+    const confirmText = createJe
+      ? `Buat DRAFT Journal Entry di Odoo & tandai ${selectedKeys.length} SKU sebagai "Checked Accounting"?\n\n• 1171 Bahan Baku (Greige/Kain): ${formatRp(selectedValuation.bahanBakuNet)}\n• 1175 Barang Jadi (Kerudung): ${formatRp(selectedValuation.barangJadiNet)}\n• Total Loss: ${formatRpPlain(selectedValuation.totalLoss)}\n• Total Gain: ${formatRpPlain(selectedValuation.totalGain)}\n\nSetelah di-check, Gudang dapat meng-upload Counted SKU tersebut ke Odoo.`
+      : `Tandai ${selectedKeys.length} SKU sebagai "Checked Accounting" TANPA membuat Journal Entry baru?`;
+
+    if (!window.confirm(confirmText)) return;
+
+    setCheckingAccounting(true);
+    setLastJeResult(null);
+    try {
+      const res = await fetch('/api/stock-opname/recap', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          action: 'accounting_check',
+          pin: accountingPin.trim(),
+          checked_by: checkerName.trim(),
+          selected_keys: selectedKeys,
+          create_je: createJe,
+          loss_account_id: Number(lossAccountId),
+          gain_account_id: Number(gainAccountId),
+          journal_id: Number(journalId),
+          je_date: jeDate
+        })
+      });
+      const json = await res.json();
+      if (!res.ok || !json.success) throw new Error(json.message);
+
+      if (json.je) setLastJeResult(json.je);
+
+      if (json.je?.created) {
+        showToast(
+          `Berhasil! Draft JE ${json.je.je_name} dibuat di Odoo & ${json.checked_count} SKU ditandai Checked Accounting.`,
+          'success'
+        );
+      } else {
+        showToast(
+          `${json.checked_count} SKU ditandai Checked Accounting${json.je?.message ? ` (${json.je.message})` : ''}.`,
+          'success'
+        );
+      }
+      await loadRecap();
+    } catch (err) {
+      showToast(err.message, 'error');
+    } finally {
+      setCheckingAccounting(false);
+    }
+  };
+
+  const handleAccountingUncheck = async () => {
+    if (selectedKeys.length === 0) {
+      showToast('Centang SKU yang ingin dibatalkan status Checked-nya.', 'error');
+      return;
+    }
+    if (!accountingPin.trim()) {
+      showToast('Masukkan PIN Accounting untuk membatalkan status Checked.', 'error');
+      return;
+    }
+    if (!window.confirm(`Batalkan status Checked Accounting pada ${selectedKeys.length} SKU terpilih?`)) return;
+
+    setCheckingAccounting(true);
+    try {
+      const res = await fetch('/api/stock-opname/recap', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          action: 'accounting_uncheck',
+          pin: accountingPin.trim(),
+          selected_keys: selectedKeys
+        })
+      });
+      const json = await res.json();
+      if (!res.ok || !json.success) throw new Error(json.message);
+      showToast(`Status Checked pada ${json.unchecked_count} SKU dibatalkan.`, 'success');
+      await loadRecap();
+    } catch (err) {
+      showToast(err.message, 'error');
+    } finally {
+      setCheckingAccounting(false);
+    }
+  };
+
+  // STEP 2: Warehouse Physical Inventory Upload (STRICTLY ONLY Checked Accounting SKUs)
+  const handlePushSelectedOdoo = async (applyImmediately) => {
+    if (selectedKeys.length === 0 && !zeroUncountedInSheet) {
+      showToast('Centang minimal 1 SKU berstatus Checked Accounting untuk di-upload.', 'error');
+      return;
+    }
+    if (selectedValuation.unapprovedCount > 0) {
+      showToast(
+        `${selectedValuation.unapprovedCount} SKU yang dicentang BELUM dicek Accounting (atau qty berubah). Selesaikan Step 1 Accounting dulu.`,
+        'error'
+      );
+      return;
+    }
+
+    const whSummary = Array.from(new Set(selectedRows.map((r) => r.warehouse_code))).join(', ') || filterWarehouse;
+    const sheetSummary = Array.from(new Set(selectedRows.map((r) => r.sheet))).join(', ') || filterSheet;
 
     const zeroWarning = zeroUncountedInSheet
       ? `\n\n⚠️ PERHATIAN: Opsi "Nol-kan produk lain di sheet ${filterSheet} (${filterWarehouse})" AKTIF — seluruh stok produk lain di sheet & gudang tersebut yang tidak dicentang akan di-set ke 0!`
       : '';
 
     const msg = applyImmediately
-      ? `Upload & LANGSUNG APPLY ke Physical Inventory Odoo?\n\n• Item dipilih: ${selectedKeys.length} baris\n• Gudang: ${whSummary}\n• Sheet: ${sheetSummary}${zeroWarning}\n\nStok On Hand Odoo akan langsung berubah!`
-      : `Isi kolom Counted di Physical Inventory Odoo (BELUM Apply — bisa direview dulu di Odoo)?\n\n• Item dipilih: ${selectedKeys.length} baris\n• Gudang: ${whSummary}\n• Sheet: ${sheetSummary}${zeroWarning}`;
+      ? `STEP 2 GUDANG: Upload & LANGSUNG APPLY ke Physical Inventory Odoo?\n\n• SKU Checked dipilih: ${selectedKeys.length} baris\n• Gudang: ${whSummary}\n• Sheet: ${sheetSummary}${zeroWarning}\n\nStok On Hand Odoo akan langsung berubah!`
+      : `STEP 2 GUDANG: Isi kolom Counted di Physical Inventory Odoo (BELUM Apply — bisa direview dulu di Odoo)?\n\n• SKU Checked dipilih: ${selectedKeys.length} baris\n• Gudang: ${whSummary}\n• Sheet: ${sheetSummary}${zeroWarning}`;
 
     if (!window.confirm(msg)) return;
 
@@ -277,7 +444,7 @@ export default function StockOpnameRecapPage() {
       if (!res.ok || !json.success) throw new Error(json.message);
       setOdooResult(json);
       showToast(
-        `Upload ke Odoo selesai (${json.updated_count} baris quant${
+        `Upload Gudang ke Odoo selesai (${json.updated_count} baris quant${
           json.applied ? ' — sudah di-Apply!' : ' — Counted terisi, siap dicek di Odoo!'
         })`,
         'success'
@@ -290,12 +457,70 @@ export default function StockOpnameRecapPage() {
     }
   };
 
+  const handleExportCsv = () => {
+    const headers = [
+      'Status Accounting',
+      'Checked By',
+      'No. Journal Entry',
+      'Akun Persediaan',
+      'Sheet',
+      'Gudang',
+      'Mode',
+      'SKU',
+      'Nama Produk - Variant',
+      'No. Lot / Roll',
+      'Total Hitung Fisik',
+      'Satuan',
+      'On Hand Odoo',
+      'Selisih (Fisik - Odoo)',
+      'Cost (HPP)',
+      'Nilai Selisih (Rp)',
+      ...(refSheetConnected ? ['Stok Sheet 2027', 'Selisih (Fisik - Sheet)', 'Selisih (Odoo - Sheet)'] : []),
+      'Jumlah Input',
+      'Petugas'
+    ];
+    const rows = filteredRecaps.map((r) => [
+      r.approval_label || 'Belum Cek Accounting',
+      r.approval?.checked_by || '',
+      r.approval?.je_name || '',
+      r.inv_account_name || '',
+      r.sheet,
+      r.warehouse_code,
+      r.is_manual ? 'MANUAL' : 'ODOO',
+      r.sku,
+      r.product_name,
+      r.lot_name,
+      r.total_qty,
+      r.uom,
+      r.odoo_on_hand ?? '',
+      r.diff_qty ?? '',
+      r.unit_cost ?? '',
+      r.diff_value ?? '',
+      ...(refSheetConnected ? [r.ref_sheet_stock ?? '', r.diff_ref_sheet ?? '', r.diff_odoo_vs_sheet ?? ''] : []),
+      r.entry_count,
+      (r.counters || []).join('; ')
+    ]);
+    const csv = '\uFEFF' + [headers, ...rows].map((r) => r.map(escapeCsv).join(',')).join('\r\n');
+    const blob = new Blob([csv], { type: 'text/csv;charset=utf-8;' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = `Rekap_Stock_Opname_${filterWarehouse || 'ALL'}_${new Date().toISOString().slice(0, 10)}.csv`;
+    document.body.appendChild(a);
+    a.click();
+    document.body.removeChild(a);
+    URL.revokeObjectURL(url);
+  };
+
   const canZeroWholeSheet = Boolean(filterWarehouse && filterSheet);
+  const warehouseUploadAllowed =
+    (selectedKeys.length > 0 && selectedValuation.unapprovedCount === 0) ||
+    (selectedKeys.length === 0 && zeroUncountedInSheet);
 
   return (
-    <div className="so-viewport" style={{ paddingBottom: '48px' }}>
+    <div className="so-viewport" style={{ paddingBottom: '56px' }}>
       <header className="so-header" style={{ padding: '10px 16px' }}>
-        <div style={{ maxWidth: '1160px', margin: '0 auto', display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '10px', flexWrap: 'wrap' }}>
+        <div style={{ maxWidth: '1240px', margin: '0 auto', display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '10px', flexWrap: 'wrap' }}>
           <div style={{ display: 'flex', alignItems: 'center', gap: '10px' }}>
             <Link
               href="/so"
@@ -318,10 +543,10 @@ export default function StockOpnameRecapPage() {
             </Link>
             <div>
               <h1 style={{ margin: 0, fontSize: '1rem', fontWeight: 700, color: 'var(--so-text)' }}>
-                Rekap Stock Opname
+                Rekap Stock Opname (2-Step Accounting → Gudang)
               </h1>
               <div style={{ fontSize: '0.73rem', color: 'var(--so-text-muted)' }}>
-                {totalEntries} total input parsial · {recaps.length} item unik terakumulasi
+                {totalEntries} input parsial · {recaps.length} SKU unik · Checked: <strong>{statusCounts.checked}</strong> · Uploaded: <strong>{statusCounts.uploaded}</strong>
               </div>
             </div>
           </div>
@@ -411,246 +636,504 @@ export default function StockOpnameRecapPage() {
         </div>
       </header>
 
-      <main style={{ maxWidth: '1160px', margin: '0 auto', padding: '16px', display: 'flex', flexDirection: 'column', gap: '14px' }}>
-        {/* Status Koneksi Google Spreadsheet */}
-        <section
-          style={{
-            background: 'var(--so-surface)',
-            border: '1px solid var(--so-border)',
-            borderRadius: '12px',
-            padding: '12px 16px',
-            display: 'flex',
-            alignItems: 'center',
-            justifyContent: 'space-between',
-            flexWrap: 'wrap',
-            gap: '10px'
-          }}
-        >
-          <div style={{ display: 'flex', alignItems: 'center', gap: '10px' }}>
-            <div
-              style={{
-                width: '34px',
-                height: '34px',
-                borderRadius: '9px',
-                background: 'var(--so-green-bg)',
-                border: '1px solid var(--so-green-border)',
-                color: 'var(--so-green)',
-                display: 'flex',
-                alignItems: 'center',
-                justifyContent: 'center'
-              }}
-            >
-              <FileSpreadsheet size={17} />
-            </div>
-            <div>
-              <div style={{ fontSize: '0.85rem', fontWeight: 700, color: 'var(--so-text)' }}>
-                Google Spreadsheet {sheetConnected ? 'Terhubung Aktif' : 'Belum Terhubung'}
-                {refSheetConnected ? ' · Pembanding Sheet 2027 Aktif' : ''}
+      <main style={{ maxWidth: '1240px', margin: '0 auto', padding: '16px', display: 'flex', flexDirection: 'column', gap: '14px' }}>
+        {/* 2-STEP WORKFLOW PANELS */}
+        <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(330px, 1fr))', gap: '14px' }}>
+          {/* STEP 1: ACCOUNTING CHECK & AUTO DRAFT JE */}
+          <section
+            style={{
+              background: 'var(--so-surface)',
+              border: '1px solid var(--so-border)',
+              borderRadius: '12px',
+              padding: '14px 16px',
+              display: 'flex',
+              flexDirection: 'column',
+              gap: '11px'
+            }}
+          >
+            <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '8px', flexWrap: 'wrap' }}>
+              <div style={{ display: 'flex', alignItems: 'center', gap: '9px' }}>
+                <div
+                  style={{
+                    width: '32px',
+                    height: '32px',
+                    borderRadius: '8px',
+                    background: 'var(--so-accent-bg)',
+                    color: 'var(--so-accent-text)',
+                    display: 'flex',
+                    alignItems: 'center',
+                    justifyContent: 'center',
+                    flexShrink: 0
+                  }}
+                >
+                  <ShieldCheck size={17} />
+                </div>
+                <div>
+                  <div style={{ fontSize: '0.86rem', fontWeight: 700, color: 'var(--so-text)' }}>
+                    Step 1 · Accounting Check &amp; Draft Journal Entry
+                  </div>
+                  <div style={{ fontSize: '0.71rem', color: 'var(--so-text-muted)' }}>
+                    1171 Bahan Baku (Greige/Kain) · 1175 Barang Jadi (Kerudung) ↔ Diff Loss / Gain
+                  </div>
+                </div>
               </div>
-              <div style={{ fontSize: '0.73rem', color: 'var(--so-text-muted)' }}>
-                Pembandingan 3 arah: Total Fisik SO vs On Hand Odoo vs Sheet 2027. Tombol Sync Sheets tersedia di /so maupun di sini.
-                {refSheetMeta ? ` (${formatNum(refSheetMeta.sku_count)} SKU dari ${refSheetMeta.tabs_scanned} tab Sheet 2027)` : ''}
-              </div>
-            </div>
-          </div>
-        </section>
-
-        {/* Panel Upload Pilihan ke Physical Inventory Odoo (Semua Sheet) */}
-        <section
-          style={{
-            background: 'var(--so-surface)',
-            border: '1px solid var(--so-border)',
-            borderRadius: '12px',
-            padding: '14px 16px',
-            display: 'flex',
-            flexDirection: 'column',
-            gap: '12px'
-          }}
-        >
-          <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: '8px' }}>
-            <div style={{ display: 'flex', alignItems: 'center', gap: '10px' }}>
-              <div
+              <span
                 style={{
-                  width: '34px',
-                  height: '34px',
-                  borderRadius: '9px',
-                  background: 'var(--so-accent-bg)',
-                  color: 'var(--so-accent-text)',
-                  display: 'flex',
-                  alignItems: 'center',
-                  justifyContent: 'center'
+                  padding: '3px 9px',
+                  borderRadius: '999px',
+                  background: selectedKeys.length > 0 ? 'var(--so-accent-bg)' : 'var(--so-surface-subtle)',
+                  color: selectedKeys.length > 0 ? 'var(--so-accent-text)' : 'var(--so-text-muted)',
+                  border: '1px solid var(--so-border-strong)',
+                  fontSize: '0.72rem',
+                  fontWeight: 700
                 }}
               >
-                <Database size={17} />
+                {selectedKeys.length} SKU dicentang
+              </span>
+            </div>
+
+            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(145px, 1fr))', gap: '8px' }}>
+              <div>
+                <label style={{ display: 'block', fontSize: '0.7rem', fontWeight: 600, color: 'var(--so-text-muted)', marginBottom: '3px' }}>
+                  Nama Accounting
+                </label>
+                <input
+                  type="text"
+                  value={checkerName}
+                  onChange={(e) => handleCheckerNameChange(e.target.value)}
+                  placeholder="Nama pemeriksa..."
+                  style={{ width: '100%', padding: '7px 9px', borderRadius: '8px', border: '1px solid var(--so-border-strong)', background: 'var(--so-surface-subtle)', color: 'var(--so-text)', fontSize: '0.8rem' }}
+                />
               </div>
               <div>
-                <div style={{ fontSize: '0.88rem', fontWeight: 700, color: 'var(--so-text)' }}>
-                  Upload ke Physical Inventory Odoo (Pilih Item di Tabel)
-                </div>
-                <div style={{ fontSize: '0.74rem', color: 'var(--so-text-muted)' }}>
-                  Centang produk pada tabel di bawah yang ingin dikirim ke Odoo. Bisa pilih sebagian atau semua item hasil filter.
-                </div>
+                <label style={{ display: 'block', fontSize: '0.7rem', fontWeight: 600, color: 'var(--so-text-muted)', marginBottom: '3px' }}>
+                  PIN Accounting
+                </label>
+                <input
+                  type="password"
+                  inputMode="numeric"
+                  value={accountingPin}
+                  onChange={(e) => setAccountingPin(e.target.value)}
+                  placeholder="Masukkan PIN..."
+                  style={{ width: '100%', padding: '7px 9px', borderRadius: '8px', border: '1px solid var(--so-border-strong)', background: 'var(--so-surface-subtle)', color: 'var(--so-text)', fontSize: '0.8rem' }}
+                />
+              </div>
+              <div>
+                <label style={{ display: 'block', fontSize: '0.7rem', fontWeight: 600, color: 'var(--so-text-muted)', marginBottom: '3px' }}>
+                  Tanggal JE
+                </label>
+                <input
+                  type="date"
+                  value={jeDate}
+                  onChange={(e) => setJeDate(e.target.value)}
+                  style={{ width: '100%', padding: '6px 8px', borderRadius: '8px', border: '1px solid var(--so-border-strong)', background: 'var(--so-surface-subtle)', color: 'var(--so-text)', fontSize: '0.78rem' }}
+                />
               </div>
             </div>
 
-            <span
-              style={{
-                padding: '4px 10px',
-                borderRadius: '999px',
-                background: selectedKeys.length > 0 ? 'var(--so-accent-bg)' : 'var(--so-surface-subtle)',
-                border: `1px solid ${selectedKeys.length > 0 ? 'var(--so-accent-bg)' : 'var(--so-border-strong)'}`,
-                color: selectedKeys.length > 0 ? 'var(--so-accent-text)' : 'var(--so-text-muted)',
-                fontSize: '0.74rem',
-                fontWeight: 700
-              }}
-            >
-              {selectedKeys.length} / {uploadableRecaps.length} item dipilih
+            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(170px, 1fr))', gap: '8px' }}>
+              <div>
+                <label style={{ display: 'block', fontSize: '0.7rem', fontWeight: 600, color: 'var(--so-text-muted)', marginBottom: '3px' }}>
+                  Akun Difference Loss (Fisik &lt; Odoo)
+                </label>
+                <select
+                  value={lossAccountId}
+                  onChange={(e) => setLossAccountId(Number(e.target.value))}
+                  style={{ width: '100%', padding: '7px 8px', borderRadius: '8px', border: '1px solid var(--so-border-strong)', background: 'var(--so-surface-subtle)', color: 'var(--so-text)', fontSize: '0.74rem' }}
+                >
+                  {SO_LOSS_ACCOUNT_OPTIONS.map((a) => (
+                    <option key={a.id} value={a.id}>{a.label}</option>
+                  ))}
+                </select>
+              </div>
+              <div>
+                <label style={{ display: 'block', fontSize: '0.7rem', fontWeight: 600, color: 'var(--so-text-muted)', marginBottom: '3px' }}>
+                  Akun Difference Gain (Fisik &gt; Odoo)
+                </label>
+                <select
+                  value={gainAccountId}
+                  onChange={(e) => setGainAccountId(Number(e.target.value))}
+                  style={{ width: '100%', padding: '7px 8px', borderRadius: '8px', border: '1px solid var(--so-border-strong)', background: 'var(--so-surface-subtle)', color: 'var(--so-text)', fontSize: '0.74rem' }}
+                >
+                  {SO_GAIN_ACCOUNT_OPTIONS.map((a) => (
+                    <option key={a.id} value={a.id}>{a.label}</option>
+                  ))}
+                </select>
+              </div>
+              <div>
+                <label style={{ display: 'block', fontSize: '0.7rem', fontWeight: 600, color: 'var(--so-text-muted)', marginBottom: '3px' }}>
+                  Jurnal
+                </label>
+                <select
+                  value={journalId}
+                  onChange={(e) => setJournalId(Number(e.target.value))}
+                  style={{ width: '100%', padding: '7px 8px', borderRadius: '8px', border: '1px solid var(--so-border-strong)', background: 'var(--so-surface-subtle)', color: 'var(--so-text)', fontSize: '0.74rem' }}
+                >
+                  {SO_JOURNAL_OPTIONS.map((j) => (
+                    <option key={j.id} value={j.id}>{j.label}</option>
+                  ))}
+                </select>
+              </div>
+            </div>
+
+            {/* Live Rupiah Preview for Selected Items */}
+            {selectedKeys.length > 0 && (
+              <div
+                style={{
+                  padding: '8px 10px',
+                  borderRadius: '9px',
+                  background: 'var(--so-list-bg)',
+                  border: '1px solid var(--so-border)',
+                  display: 'grid',
+                  gridTemplateColumns: 'repeat(auto-fit, minmax(135px, 1fr))',
+                  gap: '6px',
+                  fontSize: '0.72rem'
+                }}
+              >
+                <div>
+                  <div style={{ color: 'var(--so-text-muted)' }}>1171 Bahan Baku</div>
+                  <div style={{ fontWeight: 700, color: 'var(--so-text)' }}>{formatRp(selectedValuation.bahanBakuNet)}</div>
+                </div>
+                <div>
+                  <div style={{ color: 'var(--so-text-muted)' }}>1175 Barang Jadi</div>
+                  <div style={{ fontWeight: 700, color: 'var(--so-text)' }}>{formatRp(selectedValuation.barangJadiNet)}</div>
+                </div>
+                <div>
+                  <div style={{ color: 'var(--so-text-muted)' }}>Diff Loss</div>
+                  <div style={{ fontWeight: 700, color: 'var(--so-red)' }}>{formatRpPlain(selectedValuation.totalLoss)}</div>
+                </div>
+                <div>
+                  <div style={{ color: 'var(--so-text-muted)' }}>Diff Gain</div>
+                  <div style={{ fontWeight: 700, color: 'var(--so-green)' }}>{formatRpPlain(selectedValuation.totalGain)}</div>
+                </div>
+              </div>
+            )}
+
+            <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap' }}>
+              <button
+                type="button"
+                disabled={checkingAccounting || selectedKeys.length === 0}
+                onClick={() => handleAccountingCheck(true)}
+                style={{
+                  flex: '1 1 200px',
+                  padding: '9px 12px',
+                  borderRadius: '9px',
+                  border: 'none',
+                  background: 'var(--so-accent-bg)',
+                  color: 'var(--so-accent-text)',
+                  fontSize: '0.77rem',
+                  fontWeight: 700,
+                  cursor: checkingAccounting || selectedKeys.length === 0 ? 'not-allowed' : 'pointer',
+                  opacity: checkingAccounting || selectedKeys.length === 0 ? 0.45 : 1,
+                  display: 'inline-flex',
+                  alignItems: 'center',
+                  justifyContent: 'center',
+                  gap: '6px'
+                }}
+              >
+                <FileCheck2 size={14} />
+                <span>{checkingAccounting ? 'Memproses...' : 'Buat Draft JE & Checked'}</span>
+              </button>
+
+              <button
+                type="button"
+                disabled={checkingAccounting || selectedKeys.length === 0}
+                onClick={() => handleAccountingCheck(false)}
+                style={{
+                  padding: '9px 11px',
+                  borderRadius: '9px',
+                  border: '1px solid var(--so-border-strong)',
+                  background: 'var(--so-surface-subtle)',
+                  color: 'var(--so-text)',
+                  fontSize: '0.75rem',
+                  fontWeight: 600,
+                  cursor: checkingAccounting || selectedKeys.length === 0 ? 'not-allowed' : 'pointer',
+                  opacity: checkingAccounting || selectedKeys.length === 0 ? 0.45 : 1
+                }}
+              >
+                Checked Tanpa JE
+              </button>
+
+              <button
+                type="button"
+                disabled={checkingAccounting || selectedKeys.length === 0}
+                onClick={handleAccountingUncheck}
+                style={{
+                  padding: '9px 10px',
+                  borderRadius: '9px',
+                  border: '1px solid var(--so-red-border)',
+                  background: 'var(--so-red-bg)',
+                  color: 'var(--so-red)',
+                  fontSize: '0.74rem',
+                  fontWeight: 600,
+                  cursor: checkingAccounting || selectedKeys.length === 0 ? 'not-allowed' : 'pointer',
+                  opacity: checkingAccounting || selectedKeys.length === 0 ? 0.45 : 1
+                }}
+              >
+                Uncheck
+              </button>
+            </div>
+
+            {lastJeResult?.created && (
+              <div
+                style={{
+                  padding: '9px 11px',
+                  borderRadius: '9px',
+                  background: 'var(--so-green-bg)',
+                  border: '1px solid var(--so-green-border)',
+                  color: 'var(--so-green)',
+                  fontSize: '0.74rem',
+                  display: 'flex',
+                  alignItems: 'center',
+                  justifyContent: 'space-between',
+                  gap: '8px',
+                  flexWrap: 'wrap'
+                }}
+              >
+                <span>
+                  Draft JE dibuat: <strong>{lastJeResult.je_name}</strong> ({lastJeResult.valued_item_count} SKU · Loss {formatRpPlain(lastJeResult.total_loss)} / Gain {formatRpPlain(lastJeResult.total_gain)})
+                </span>
+                {lastJeResult.je_url && (
+                  <a
+                    href={lastJeResult.je_url}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    style={{ fontWeight: 700, color: 'var(--so-green)', textDecoration: 'underline', display: 'inline-flex', alignItems: 'center', gap: '3px' }}
+                  >
+                    <span>Buka JE di Odoo</span>
+                    <ExternalLink size={12} />
+                  </a>
+                )}
+              </div>
+            )}
+          </section>
+
+          {/* STEP 2: WAREHOUSE PHYSICAL INVENTORY UPLOAD (LOCKED UNTIL CHECKED!) */}
+          <section
+            style={{
+              background: 'var(--so-surface)',
+              border: '1px solid var(--so-border)',
+              borderRadius: '12px',
+              padding: '14px 16px',
+              display: 'flex',
+              flexDirection: 'column',
+              gap: '11px'
+            }}
+          >
+            <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '8px', flexWrap: 'wrap' }}>
+              <div style={{ display: 'flex', alignItems: 'center', gap: '9px' }}>
+                <div
+                  style={{
+                    width: '32px',
+                    height: '32px',
+                    borderRadius: '8px',
+                    background: warehouseUploadAllowed ? 'var(--so-green-bg)' : 'var(--so-surface-subtle)',
+                    border: `1px solid ${warehouseUploadAllowed ? 'var(--so-green-border)' : 'var(--so-border-strong)'}`,
+                    color: warehouseUploadAllowed ? 'var(--so-green)' : 'var(--so-text-muted)',
+                    display: 'flex',
+                    alignItems: 'center',
+                    justifyContent: 'center',
+                    flexShrink: 0
+                  }}
+                >
+                  {warehouseUploadAllowed ? <Database size={17} /> : <Lock size={16} />}
+                </div>
+                <div>
+                  <div style={{ fontSize: '0.86rem', fontWeight: 700, color: 'var(--so-text)' }}>
+                    Step 2 · Gudang Isi Counted ke Odoo
+                  </div>
+                  <div style={{ fontSize: '0.71rem', color: 'var(--so-text-muted)' }}>
+                    Terkunci — hanya SKU yang sudah <strong>✓ Checked Accounting</strong> yang bisa di-upload.
+                  </div>
+                </div>
+              </div>
+
+              {statusCounts.checked > 0 && (
+                <button
+                  type="button"
+                  onClick={selectOnlyChecked}
+                  style={{
+                    padding: '4px 9px',
+                    borderRadius: '8px',
+                    border: '1px solid var(--so-green-border)',
+                    background: 'var(--so-green-bg)',
+                    color: 'var(--so-green)',
+                    fontSize: '0.71rem',
+                    fontWeight: 700,
+                    cursor: 'pointer'
+                  }}
+                >
+                  Pilih yg Checked ({statusCounts.checked})
+                </button>
+              )}
+            </div>
+
+            {selectedKeys.length > 0 && selectedValuation.unapprovedCount > 0 && (
+              <div
+                style={{
+                  padding: '8px 10px',
+                  borderRadius: '9px',
+                  background: 'var(--so-amber-bg)',
+                  border: '1px solid var(--so-amber-border)',
+                  color: 'var(--so-amber)',
+                  fontSize: '0.74rem',
+                  fontWeight: 600,
+                  display: 'flex',
+                  alignItems: 'center',
+                  gap: '7px'
+                }}
+              >
+                <Lock size={14} style={{ flexShrink: 0 }} />
+                <span>
+                  {selectedValuation.unapprovedCount} dari {selectedKeys.length} SKU yang dicentang <strong>belum Checked Accounting</strong> — tombol upload Gudang terkunci sampai Step 1 selesai.
+                </span>
+              </div>
+            )}
+
+            <div style={{ display: 'flex', flexDirection: 'column', gap: '6px' }}>
+              <label style={{ display: 'inline-flex', alignItems: 'center', gap: '6px', fontSize: '0.76rem', color: 'var(--so-text-2)', fontWeight: 600, cursor: 'pointer' }}>
+                <input
+                  type="checkbox"
+                  checked={zeroOtherLotsOnSelected}
+                  onChange={(e) => setZeroOtherLotsOnSelected(e.target.checked)}
+                />
+                Nol-kan lot lama pada produk yang dipilih jika ada lot lain di gudang sama
+              </label>
+
+              <label
+                style={{
+                  display: 'inline-flex',
+                  alignItems: 'center',
+                  gap: '6px',
+                  fontSize: '0.76rem',
+                  color: canZeroWholeSheet ? 'var(--so-amber)' : 'var(--so-text-muted)',
+                  fontWeight: 600,
+                  cursor: canZeroWholeSheet ? 'pointer' : 'not-allowed',
+                  opacity: canZeroWholeSheet ? 1 : 0.65
+                }}
+              >
+                <input
+                  type="checkbox"
+                  disabled={!canZeroWholeSheet}
+                  checked={zeroUncountedInSheet}
+                  onChange={(e) => setZeroUncountedInSheet(e.target.checked)}
+                />
+                {canZeroWholeSheet
+                  ? `Nol-kan juga produk LAIN di sheet ${filterSheet} (${filterWarehouse}) yang tidak terhitung`
+                  : 'Filter 1 Gudang + 1 Sheet dulu jika ingin men-nolkan produk lain yang tidak terhitung'}
+              </label>
+            </div>
+
+            <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap', marginTop: 'auto' }}>
+              <button
+                type="button"
+                disabled={pushingOdoo || !warehouseUploadAllowed}
+                onClick={() => handlePushSelectedOdoo(false)}
+                style={{
+                  flex: '1 1 180px',
+                  padding: '9px 12px',
+                  borderRadius: '9px',
+                  border: '1px solid var(--so-border-strong)',
+                  background: 'var(--so-surface-subtle)',
+                  color: 'var(--so-text)',
+                  fontSize: '0.76rem',
+                  fontWeight: 700,
+                  cursor: pushingOdoo || !warehouseUploadAllowed ? 'not-allowed' : 'pointer',
+                  opacity: pushingOdoo || !warehouseUploadAllowed ? 0.45 : 1
+                }}
+              >
+                {pushingOdoo ? 'Memproses...' : '1. Isi Counted Odoo Saja'}
+              </button>
+
+              <button
+                type="button"
+                disabled={pushingOdoo || !warehouseUploadAllowed}
+                onClick={() => handlePushSelectedOdoo(true)}
+                style={{
+                  flex: '1 1 180px',
+                  padding: '9px 12px',
+                  borderRadius: '9px',
+                  border: 'none',
+                  background: 'var(--so-green)',
+                  color: '#ffffff',
+                  fontSize: '0.76rem',
+                  fontWeight: 700,
+                  cursor: pushingOdoo || !warehouseUploadAllowed ? 'not-allowed' : 'pointer',
+                  opacity: pushingOdoo || !warehouseUploadAllowed ? 0.45 : 1
+                }}
+              >
+                {pushingOdoo ? 'Memproses...' : '2. Isi Counted + Apply'}
+              </button>
+            </div>
+
+            {odooResult?.report?.length > 0 && (
+              <div
+                style={{
+                  background: 'var(--so-surface-subtle)',
+                  borderRadius: '9px',
+                  padding: '8px 10px',
+                  border: '1px solid var(--so-border)',
+                  maxHeight: '160px',
+                  overflowY: 'auto',
+                  fontSize: '0.72rem',
+                  color: 'var(--so-text)'
+                }}
+              >
+                {odooResult.report.map((r) => (
+                  <div
+                    key={r.quant_id || `${r.warehouse_code}-${r.product_id}-${r.lot_name || ''}`}
+                    style={{ display: 'flex', justifyContent: 'space-between', padding: '3px 0', borderBottom: '1px solid var(--so-border)', gap: '8px', flexWrap: 'wrap' }}
+                  >
+                    <span>
+                      <strong>[{r.warehouse_code}] {r.product_name}</strong>
+                      {r.lot_name ? ` [Lot: ${r.lot_name}]` : ''}
+                    </span>
+                    <span>
+                      {formatNum(r.previous_on_hand)} → <strong style={{ color: 'var(--so-green)' }}>{formatNum(r.counted_set_to)}</strong>
+                    </span>
+                  </div>
+                ))}
+              </div>
+            )}
+          </section>
+        </div>
+
+        {/* Status Koneksi Ringkas */}
+        {refSheetMeta && (
+          <div style={{ fontSize: '0.73rem', color: 'var(--so-text-muted)', display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap', padding: '0 2px' }}>
+            <FileSpreadsheet size={14} style={{ color: 'var(--so-green)' }} />
+            <span>
+              Google Sheets aktif · Pembanding Sheet 2027: <strong>{formatNum(refSheetMeta.sku_count)} SKU</strong> ({refSheetMeta.tabs_scanned} tab)
             </span>
           </div>
+        )}
 
-          <div style={{ display: 'flex', flexDirection: 'column', gap: '6px' }}>
-            <label style={{ display: 'inline-flex', alignItems: 'center', gap: '6px', fontSize: '0.77rem', color: 'var(--so-text-2)', fontWeight: 600, cursor: 'pointer' }}>
-              <input
-                type="checkbox"
-                checked={zeroOtherLotsOnSelected}
-                onChange={(e) => setZeroOtherLotsOnSelected(e.target.checked)}
-              />
-              Nol-kan lot lama pada produk yang dipilih jika ada lot lain di gudang yang sama
-            </label>
-
-            <label
-              style={{
-                display: 'inline-flex',
-                alignItems: 'center',
-                gap: '6px',
-                fontSize: '0.77rem',
-                color: canZeroWholeSheet ? 'var(--so-amber)' : 'var(--so-text-muted)',
-                fontWeight: 600,
-                cursor: canZeroWholeSheet ? 'pointer' : 'not-allowed',
-                opacity: canZeroWholeSheet ? 1 : 0.65
-              }}
-            >
-              <input
-                type="checkbox"
-                disabled={!canZeroWholeSheet}
-                checked={zeroUncountedInSheet}
-                onChange={(e) => setZeroUncountedInSheet(e.target.checked)}
-              />
-              {canZeroWholeSheet
-                ? `Nol-kan juga seluruh produk LAIN di sheet ${filterSheet} (${filterWarehouse}) yang tidak terhitung`
-                : 'Filter 1 Gudang + 1 Sheet dulu di tabel bawah jika ingin sekaligus men-nolkan produk lain yang tidak terhitung'}
-            </label>
-          </div>
-
-          <div style={{ display: 'flex', alignItems: 'center', gap: '10px', flexWrap: 'wrap' }}>
-            <button
-              type="button"
-              disabled={pushingOdoo || (selectedKeys.length === 0 && !zeroUncountedInSheet)}
-              onClick={() => handlePushSelectedOdoo(false)}
-              style={{
-                flex: '1 1 220px',
-                padding: '9px 14px',
-                borderRadius: '9px',
-                border: '1px solid var(--so-border-strong)',
-                background: 'var(--so-surface-subtle)',
-                color: 'var(--so-text)',
-                fontSize: '0.78rem',
-                fontWeight: 700,
-                cursor: pushingOdoo || (selectedKeys.length === 0 && !zeroUncountedInSheet) ? 'not-allowed' : 'pointer',
-                opacity: pushingOdoo || (selectedKeys.length === 0 && !zeroUncountedInSheet) ? 0.45 : 1
-              }}
-            >
-              {pushingOdoo ? 'Memproses...' : '1. Isi Counted Odoo Saja (Review Dulu)'}
-            </button>
-
-            <button
-              type="button"
-              disabled={pushingOdoo || (selectedKeys.length === 0 && !zeroUncountedInSheet)}
-              onClick={() => handlePushSelectedOdoo(true)}
-              style={{
-                flex: '1 1 220px',
-                padding: '9px 14px',
-                borderRadius: '9px',
-                border: 'none',
-                background: 'var(--so-accent-bg)',
-                color: 'var(--so-accent-text)',
-                fontSize: '0.78rem',
-                fontWeight: 700,
-                cursor: pushingOdoo || (selectedKeys.length === 0 && !zeroUncountedInSheet) ? 'not-allowed' : 'pointer',
-                opacity: pushingOdoo || (selectedKeys.length === 0 && !zeroUncountedInSheet) ? 0.45 : 1
-              }}
-            >
-              {pushingOdoo ? 'Memproses...' : '2. Isi Counted + Langsung Apply di Odoo'}
-            </button>
-          </div>
-
-          {odooResult?.report?.length > 0 && (
-            <div
-              style={{
-                background: 'var(--bg-card-subtle)',
-                borderRadius: '9px',
-                padding: '10px 12px',
-                border: '1px solid var(--border-default)',
-                maxHeight: '240px',
-                overflowY: 'auto',
-                fontSize: '0.74rem',
-                color: 'var(--text-primary)'
-              }}
-            >
-              {odooResult.report.map((r) => (
-                <div
-                  key={r.quant_id || `${r.warehouse_code}-${r.product_id}-${r.lot_name || ''}`}
-                  style={{ display: 'flex', justifyContent: 'space-between', padding: '4px 0', borderBottom: '1px solid var(--border-subtle)', gap: '10px', flexWrap: 'wrap' }}
-                >
-                  <span>
-                    <strong style={{ color: 'var(--status-indigo)' }}>[{r.warehouse_code}]</strong>{' '}
-                    <strong>{r.product_name}</strong>
-                    {r.lot_name ? ` [Lot: ${r.lot_name}]` : ''}{' '}
-                    <span style={{ color: 'var(--text-muted)' }}>
-                      ({r.action === 'zeroed_uncounted'
-                        ? 'Di-nolkan (tidak terhitung)'
-                        : r.action === 'zeroed_old_lot'
-                          ? 'Lot lama di-nolkan'
-                          : 'Dari Hasil SO'})
-                    </span>
-                  </span>
-                  <span>
-                    On Hand awal: <strong>{formatNum(r.previous_on_hand)}</strong> → Counted:{' '}
-                    <strong style={{ color: 'var(--status-emerald)' }}>{formatNum(r.counted_set_to)}</strong>
-                  </span>
-                </div>
-              ))}
-            </div>
-          )}
-        </section>
-
-        {/* Tabel Rekap + Checkbox Seleksi Upload */}
+        {/* Tabel Rekap + Status Accounting + Checkbox */}
         <section
           style={{
-            background: 'var(--bg-card)',
-            border: '1px solid var(--border-default)',
-            borderRadius: '14px',
-            overflow: 'hidden',
-            boxShadow: 'var(--shadow-subtle)'
+            background: 'var(--so-surface)',
+            border: '1px solid var(--so-border)',
+            borderRadius: '12px',
+            overflow: 'hidden'
           }}
         >
-          <div style={{ padding: '12px 16px', borderBottom: '1px solid var(--border-default)', display: 'flex', flexDirection: 'column', gap: '10px' }}>
+          <div style={{ padding: '12px 16px', borderBottom: '1px solid var(--so-border)', display: 'flex', flexDirection: 'column', gap: '10px' }}>
             <div style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', justifyContent: 'space-between', gap: '8px' }}>
               <div style={{ position: 'relative', flex: '1 1 260px', minWidth: '220px' }}>
-                <Search size={14} style={{ position: 'absolute', left: '10px', top: '50%', transform: 'translateY(-50%)', color: 'var(--text-muted)' }} />
+                <Search size={14} style={{ position: 'absolute', left: '10px', top: '50%', transform: 'translateY(-50%)', color: 'var(--so-text-muted)' }} />
                 <input
                   type="text"
                   value={searchQuery}
                   onChange={(e) => setSearchQuery(e.target.value)}
-                  placeholder="Cari SKU, Nama Produk, Lot, atau Nama Petugas..."
+                  placeholder="Cari SKU, Nama Produk, Lot, Pemeriksa, atau No. JE..."
                   style={{
                     width: '100%',
                     padding: '8px 12px 8px 32px',
                     borderRadius: '9px',
-                    border: '1px solid var(--border-strong)',
-                    background: 'var(--bg-input)',
-                    color: 'var(--text-primary)',
-                    fontSize: '0.94rem',
+                    border: '1px solid var(--so-border-strong)',
+                    background: 'var(--so-surface-subtle)',
+                    color: 'var(--so-text)',
+                    fontSize: '0.88rem',
                     outline: 'none'
                   }}
                 />
@@ -663,9 +1146,9 @@ export default function StockOpnameRecapPage() {
                   style={{
                     padding: '7px 9px',
                     borderRadius: '8px',
-                    border: '1px solid var(--border-strong)',
-                    background: 'var(--bg-input)',
-                    color: 'var(--text-primary)',
+                    border: '1px solid var(--so-border-strong)',
+                    background: 'var(--so-surface-subtle)',
+                    color: 'var(--so-text)',
                     fontSize: '0.76rem',
                     fontWeight: 600
                   }}
@@ -675,7 +1158,7 @@ export default function StockOpnameRecapPage() {
                   <option value={100}>100 / hal</option>
                 </select>
 
-                {uploadableRecaps.length > 0 && (
+                {selectableRecaps.length > 0 && (
                   <button
                     type="button"
                     onClick={toggleSelectAll}
@@ -685,16 +1168,16 @@ export default function StockOpnameRecapPage() {
                       gap: '6px',
                       padding: '7px 11px',
                       borderRadius: '8px',
-                      border: '1px solid var(--border-default)',
-                      background: 'var(--bg-card-subtle)',
-                      color: 'var(--text-primary)',
+                      border: '1px solid var(--so-border-strong)',
+                      background: 'var(--so-surface-subtle)',
+                      color: 'var(--so-text)',
                       fontSize: '0.75rem',
                       fontWeight: 700,
                       cursor: 'pointer'
                     }}
                   >
-                    {allUploadableSelected ? <CheckSquare size={14} style={{ color: 'var(--so-text)' }} /> : <Square size={14} />}
-                    <span>{allUploadableSelected ? 'Batal Pilih Semua' : `Pilih Semua (${uploadableRecaps.length})`}</span>
+                    {allSelectableSelected ? <CheckSquare size={14} /> : <Square size={14} />}
+                    <span>{allSelectableSelected ? 'Batal Pilih Semua' : `Pilih Semua (${selectableRecaps.length})`}</span>
                   </button>
                 )}
               </div>
@@ -706,13 +1189,13 @@ export default function StockOpnameRecapPage() {
                 onChange={(e) => setFilterWarehouse(e.target.value)}
                 style={{
                   maxWidth: '100%',
-                  flex: '1 1 190px',
+                  flex: '1 1 180px',
                   padding: '7px 10px',
                   borderRadius: '8px',
-                  border: '1px solid var(--border-strong)',
-                  background: 'var(--bg-input)',
-                  color: 'var(--text-primary)',
-                  fontSize: '0.78rem',
+                  border: '1px solid var(--so-border-strong)',
+                  background: 'var(--so-surface-subtle)',
+                  color: 'var(--so-text)',
+                  fontSize: '0.77rem',
                   fontWeight: 600
                 }}
               >
@@ -727,13 +1210,13 @@ export default function StockOpnameRecapPage() {
                 onChange={(e) => setFilterSheet(e.target.value)}
                 style={{
                   maxWidth: '100%',
-                  flex: '1 1 170px',
+                  flex: '1 1 160px',
                   padding: '7px 10px',
                   borderRadius: '8px',
-                  border: '1px solid var(--border-strong)',
-                  background: 'var(--bg-input)',
-                  color: 'var(--text-primary)',
-                  fontSize: '0.78rem',
+                  border: '1px solid var(--so-border-strong)',
+                  background: 'var(--so-surface-subtle)',
+                  color: 'var(--so-text)',
+                  fontSize: '0.77rem',
                   fontWeight: 600
                 }}
               >
@@ -748,160 +1231,256 @@ export default function StockOpnameRecapPage() {
                 })}
               </select>
 
-              <label style={{ display: 'inline-flex', alignItems: 'center', gap: '5px', fontSize: '0.76rem', color: 'var(--text-secondary)', cursor: 'pointer' }}>
+              <select
+                value={filterStatus}
+                onChange={(e) => setFilterStatus(e.target.value)}
+                style={{
+                  maxWidth: '100%',
+                  flex: '1 1 175px',
+                  padding: '7px 10px',
+                  borderRadius: '8px',
+                  border: '1px solid var(--so-border-strong)',
+                  background: 'var(--so-surface-subtle)',
+                  color: 'var(--so-text)',
+                  fontSize: '0.77rem',
+                  fontWeight: 600
+                }}
+              >
+                <option value="">Semua Status Accounting</option>
+                <option value="pending">Belum Cek Accounting ({statusCounts.pending})</option>
+                <option value="checked">✓ Checked — Siap Upload ({statusCounts.checked})</option>
+                <option value="uploaded">✓ Sudah Upload Odoo ({statusCounts.uploaded})</option>
+                <option value="stale">⚠ Qty Berubah — Cek Ulang ({statusCounts.stale})</option>
+              </select>
+
+              <label style={{ display: 'inline-flex', alignItems: 'center', gap: '5px', fontSize: '0.75rem', color: 'var(--so-text-2)', cursor: 'pointer' }}>
                 <input
                   type="checkbox"
                   checked={onlyDiff}
                   onChange={(e) => setOnlyDiff(e.target.checked)}
                 />
-                Hanya yang selisih
+                Hanya selisih
               </label>
 
-              <label style={{ display: 'inline-flex', alignItems: 'center', gap: '5px', fontSize: '0.76rem', color: 'var(--text-secondary)', cursor: 'pointer' }}>
+              <label style={{ display: 'inline-flex', alignItems: 'center', gap: '5px', fontSize: '0.75rem', color: 'var(--so-text-2)', cursor: 'pointer' }}>
                 <input
                   type="checkbox"
                   checked={includeOdoo}
                   onChange={(e) => setIncludeOdoo(e.target.checked)}
                 />
-                On Hand Odoo
+                Odoo
               </label>
 
               {refSheetConnected && (
-                <label style={{ display: 'inline-flex', alignItems: 'center', gap: '5px', fontSize: '0.76rem', color: 'var(--text-secondary)', cursor: 'pointer' }}>
+                <label style={{ display: 'inline-flex', alignItems: 'center', gap: '5px', fontSize: '0.75rem', color: 'var(--so-text-2)', cursor: 'pointer' }}>
                   <input
                     type="checkbox"
                     checked={includeRefSheet}
                     onChange={(e) => setIncludeRefSheet(e.target.checked)}
                   />
-                  Stok Sheet 2027
+                  Sheet 2027
                 </label>
               )}
             </div>
           </div>
 
           <div style={{ overflowX: 'auto', WebkitOverflowScrolling: 'touch' }}>
-            <table style={{ width: '100%', minWidth: refSheetConnected ? '900px' : '720px', borderCollapse: 'collapse', fontSize: '0.78rem', textAlign: 'left' }}>
+            <table style={{ width: '100%', minWidth: refSheetConnected ? '1120px' : '920px', borderCollapse: 'collapse', fontSize: '0.77rem', textAlign: 'left' }}>
               <thead>
-                <tr style={{ background: 'var(--bg-card-subtle)', borderBottom: '1px solid var(--border-default)', color: 'var(--text-muted)', fontSize: '0.7rem', textTransform: 'uppercase' }}>
-                  <th style={{ padding: '10px 10px 10px 14px', width: '36px' }}>
+                <tr style={{ background: 'var(--so-surface-subtle)', borderBottom: '1px solid var(--so-border)', color: 'var(--so-text-muted)', fontSize: '0.68rem', textTransform: 'uppercase' }}>
+                  <th style={{ padding: '10px 8px 10px 14px', width: '34px' }}>
                     <input
                       type="checkbox"
-                      checked={allUploadableSelected}
-                      disabled={uploadableRecaps.length === 0}
+                      checked={allSelectableSelected}
+                      disabled={selectableRecaps.length === 0}
                       onChange={toggleSelectAll}
-                      title="Pilih semua produk Odoo"
                     />
                   </th>
-                  <th style={{ padding: '10px 10px' }}>Sheet</th>
-                  <th style={{ padding: '10px 10px' }}>Gudang</th>
-                  <th style={{ padding: '10px 10px' }}>Produk - Variant</th>
-                  <th style={{ padding: '10px 10px' }}>Lot</th>
-                  <th style={{ padding: '10px 10px', textAlign: 'right' }}>Total Fisik</th>
-                  <th style={{ padding: '10px 10px', textAlign: 'right' }}>On Hand Odoo</th>
-                  <th style={{ padding: '10px 10px', textAlign: 'right' }}>Fisik - Odoo</th>
+                  <th style={{ padding: '10px 8px' }}>Status Accounting</th>
+                  <th style={{ padding: '10px 8px' }}>Sheet / Gudang</th>
+                  <th style={{ padding: '10px 8px' }}>Produk - Variant</th>
+                  <th style={{ padding: '10px 8px' }}>Lot</th>
+                  <th style={{ padding: '10px 8px', textAlign: 'right' }}>Total Fisik</th>
+                  <th style={{ padding: '10px 8px', textAlign: 'right' }}>On Hand Odoo</th>
+                  <th style={{ padding: '10px 8px', textAlign: 'right' }}>Fisik - Odoo</th>
+                  <th style={{ padding: '10px 8px', textAlign: 'right' }}>Nilai Selisih</th>
                   {refSheetConnected && (
                     <>
-                      <th style={{ padding: '10px 10px', textAlign: 'right' }}>Stok Sheet 2027</th>
-                      <th style={{ padding: '10px 10px', textAlign: 'right' }}>Fisik - Sheet</th>
-                      <th style={{ padding: '10px 10px', textAlign: 'right' }}>Odoo - Sheet</th>
+                      <th style={{ padding: '10px 8px', textAlign: 'right' }}>Sheet 2027</th>
+                      <th style={{ padding: '10px 8px', textAlign: 'right' }}>Fisik - Sheet</th>
+                      <th style={{ padding: '10px 8px', textAlign: 'right' }}>Odoo - Sheet</th>
                     </>
                   )}
-                  <th style={{ padding: '10px 14px' }}>Petugas (Input)</th>
+                  <th style={{ padding: '10px 14px 10px 8px' }}>Petugas</th>
                 </tr>
               </thead>
               <tbody>
                 {loading ? (
                   <tr>
-                    <td colSpan={refSheetConnected ? 12 : 9} style={{ padding: '28px', textAlign: 'center', color: 'var(--text-muted)' }}>
+                    <td colSpan={refSheetConnected ? 13 : 10} style={{ padding: '28px', textAlign: 'center', color: 'var(--so-text-muted)' }}>
                       Memuat data rekap...
                     </td>
                   </tr>
                 ) : filteredRecaps.length === 0 ? (
                   <tr>
-                    <td colSpan={refSheetConnected ? 12 : 9} style={{ padding: '28px', textAlign: 'center', color: 'var(--text-muted)' }}>
+                    <td colSpan={refSheetConnected ? 13 : 10} style={{ padding: '28px', textAlign: 'center', color: 'var(--so-text-muted)' }}>
                       {recaps.length === 0
                         ? 'Belum ada data input Stock Opname pada filter ini.'
-                        : 'Tidak ada data cocok dengan pencarian / filter selisih.'}
+                        : 'Tidak ada data cocok dengan pencarian / filter status.'}
                     </td>
                   </tr>
                 ) : (
                   pagedRecaps.map((r) => {
-                    const canUpload = Boolean(r.odoo_product_id);
+                    const canSelect = Boolean(r.odoo_product_id);
                     const checked = selectedKeySet.has(r.key);
+                    const st = r.approval_status || 'pending';
                     return (
                       <tr
                         key={r.key}
-                        onClick={() => canUpload && toggleSelectKey(r.key)}
+                        onClick={() => canSelect && toggleSelectKey(r.key)}
                         style={{
                           borderBottom: '1px solid var(--so-border)',
                           background: checked ? 'var(--so-list-bg)' : 'transparent',
-                          cursor: canUpload ? 'pointer' : 'default'
+                          cursor: canSelect ? 'pointer' : 'default'
                         }}
                       >
-                        <td
-                          style={{ padding: '9px 10px 9px 14px' }}
-                          onClick={(e) => e.stopPropagation()}
-                        >
-                          {canUpload ? (
+                        <td style={{ padding: '9px 8px 9px 14px' }} onClick={(e) => e.stopPropagation()}>
+                          {canSelect ? (
                             <input
                               type="checkbox"
                               checked={checked}
                               onChange={() => toggleSelectKey(r.key)}
                             />
                           ) : (
-                            <span title="Input manual belum terhubung ID produk Odoo" style={{ fontSize: '0.68rem', color: 'var(--text-muted)' }}>
-                              —
+                            <span title="Input manual" style={{ color: 'var(--so-text-muted)' }}>—</span>
+                          )}
+                        </td>
+
+                        {/* Indikator Status Accounting */}
+                        <td style={{ padding: '9px 8px', whiteSpace: 'nowrap' }} onClick={(e) => e.stopPropagation()}>
+                          {!canSelect ? (
+                            <span style={{ fontSize: '0.68rem', color: 'var(--so-text-muted)' }}>Manual</span>
+                          ) : st === 'uploaded' ? (
+                            <div>
+                              <span style={{ display: 'inline-block', padding: '2px 7px', borderRadius: '999px', fontSize: '0.67rem', fontWeight: 700, background: 'var(--so-accent-bg)', color: 'var(--so-accent-text)' }}>
+                                ✓ {r.approval_label}
+                              </span>
+                              <div style={{ fontSize: '0.64rem', color: 'var(--so-text-muted)', marginTop: '2px' }}>
+                                Cek: {r.approval?.checked_by}
+                                {r.approval?.je_url ? (
+                                  <>
+                                    {' · '}
+                                    <a href={r.approval.je_url} target="_blank" rel="noopener noreferrer" style={{ color: 'var(--so-text)', textDecoration: 'underline' }}>
+                                      {r.approval.je_name}
+                                    </a>
+                                  </>
+                                ) : r.approval?.je_name ? ` · ${r.approval.je_name}` : ''}
+                              </div>
+                            </div>
+                          ) : st === 'checked' ? (
+                            <div>
+                              <span style={{ display: 'inline-block', padding: '2px 7px', borderRadius: '999px', fontSize: '0.67rem', fontWeight: 700, background: 'var(--so-green-bg)', color: 'var(--so-green)', border: '1px solid var(--so-green-border)' }}>
+                                ✓ Checked Accounting
+                              </span>
+                              <div style={{ fontSize: '0.64rem', color: 'var(--so-text-muted)', marginTop: '2px' }}>
+                                {r.approval?.checked_by}
+                                {r.approval?.je_url ? (
+                                  <>
+                                    {' · '}
+                                    <a href={r.approval.je_url} target="_blank" rel="noopener noreferrer" style={{ color: 'var(--so-green)', fontWeight: 600, textDecoration: 'underline' }}>
+                                      {r.approval.je_name}
+                                    </a>
+                                  </>
+                                ) : r.approval?.je_name ? ` · ${r.approval.je_name}` : ''}
+                              </div>
+                            </div>
+                          ) : st === 'stale' ? (
+                            <div>
+                              <span style={{ display: 'inline-block', padding: '2px 7px', borderRadius: '999px', fontSize: '0.67rem', fontWeight: 700, background: 'var(--so-amber-bg)', color: 'var(--so-amber)', border: '1px solid var(--so-amber-border)' }}>
+                                ⚠ Qty Berubah
+                              </span>
+                              <div style={{ fontSize: '0.64rem', color: 'var(--so-amber)', marginTop: '2px' }}>
+                                Cek dulu: {formatNum(r.approval?.checked_qty)}
+                              </div>
+                            </div>
+                          ) : (
+                            <span style={{ display: 'inline-block', padding: '2px 7px', borderRadius: '999px', fontSize: '0.67rem', fontWeight: 600, background: 'var(--so-surface-subtle)', color: 'var(--so-text-muted)', border: '1px solid var(--so-border-strong)' }}>
+                              Belum Cek
                             </span>
                           )}
                         </td>
-                        <td style={{ padding: '9px 10px', fontWeight: 700, whiteSpace: 'nowrap', color: 'var(--text-primary)' }}>{r.sheet}</td>
-                        <td style={{ padding: '9px 10px', whiteSpace: 'nowrap', color: 'var(--text-secondary)' }}>{r.warehouse_code}</td>
-                        <td style={{ padding: '9px 10px' }}>
-                          <div style={{ fontWeight: 600, color: 'var(--text-primary)' }}>{r.product_name}</div>
-                          <div style={{ fontSize: '0.68rem', color: 'var(--text-muted)' }}>
-                            {r.is_manual ? 'INPUT MANUAL (tidak bisa push otomatis ke Odoo)' : `SKU: ${r.sku}`}
+
+                        <td style={{ padding: '9px 8px', whiteSpace: 'nowrap' }}>
+                          <div style={{ fontWeight: 700, color: 'var(--so-text)' }}>{r.sheet}</div>
+                          <div style={{ fontSize: '0.68rem', color: 'var(--so-text-muted)' }}>
+                            {r.warehouse_code} · Akun {r.inv_account_code}
                           </div>
                         </td>
-                        <td style={{ padding: '9px 10px', color: 'var(--text-secondary)' }}>{r.lot_name || '—'}</td>
-                        <td style={{ padding: '9px 10px', textAlign: 'right', fontWeight: 800, color: 'var(--text-primary)', fontVariantNumeric: 'tabular-nums' }}>
+
+                        <td style={{ padding: '9px 8px' }}>
+                          <div style={{ fontWeight: 600, color: 'var(--so-text)' }}>{r.product_name}</div>
+                          <div style={{ fontSize: '0.67rem', color: 'var(--so-text-muted)' }}>
+                            {r.is_manual ? 'INPUT MANUAL' : `SKU: ${r.sku}`}
+                            {r.unit_cost !== null ? ` · Cost: ${formatRpPlain(r.unit_cost)}` : ''}
+                          </div>
+                        </td>
+
+                        <td style={{ padding: '9px 8px', color: 'var(--so-text-2)', whiteSpace: 'nowrap' }}>
+                          {r.lot_name || '—'}
+                        </td>
+
+                        <td style={{ padding: '9px 8px', textAlign: 'right', fontWeight: 800, color: 'var(--so-text)', whiteSpace: 'nowrap', fontVariantNumeric: 'tabular-nums' }}>
                           {formatNum(r.total_qty)} {r.uom}
                         </td>
-                        <td style={{ padding: '9px 10px', textAlign: 'right', color: 'var(--text-secondary)', fontVariantNumeric: 'tabular-nums' }}>
+
+                        <td style={{ padding: '9px 8px', textAlign: 'right', color: 'var(--so-text-2)', whiteSpace: 'nowrap', fontVariantNumeric: 'tabular-nums' }}>
                           {formatNum(r.odoo_on_hand)}
                         </td>
+
                         <td
                           style={{
-                            padding: '9px 10px',
+                            padding: '9px 8px',
                             textAlign: 'right',
                             fontWeight: 700,
+                            whiteSpace: 'nowrap',
                             fontVariantNumeric: 'tabular-nums',
-                            color: r.diff_qty > 0 ? 'var(--status-emerald)' : r.diff_qty < 0 ? 'var(--status-rose)' : 'var(--text-muted)'
+                            color: r.diff_qty > 0 ? 'var(--so-green)' : r.diff_qty < 0 ? 'var(--so-red)' : 'var(--so-text-muted)'
                           }}
                         >
                           {r.diff_qty === null ? '—' : `${r.diff_qty > 0 ? '+' : ''}${formatNum(r.diff_qty)}`}
                         </td>
+
+                        <td
+                          style={{
+                            padding: '9px 8px',
+                            textAlign: 'right',
+                            fontWeight: 700,
+                            whiteSpace: 'nowrap',
+                            fontVariantNumeric: 'tabular-nums',
+                            color: r.diff_value > 0 ? 'var(--so-green)' : r.diff_value < 0 ? 'var(--so-red)' : 'var(--so-text-muted)'
+                          }}
+                        >
+                          {formatRp(r.diff_value)}
+                        </td>
+
                         {refSheetConnected && (
                           <>
-                            <td style={{ padding: '9px 10px', textAlign: 'right', color: 'var(--text-secondary)', fontVariantNumeric: 'tabular-nums' }}>
+                            <td style={{ padding: '9px 8px', textAlign: 'right', color: 'var(--so-text-2)', whiteSpace: 'nowrap', fontVariantNumeric: 'tabular-nums' }}>
                               {formatNum(r.ref_sheet_stock)}
                               {r.ref_sheet_scope === 'all' && (
-                                <span style={{ display: 'block', fontSize: '0.62rem', color: 'var(--text-muted)' }}>
+                                <span style={{ display: 'block', fontSize: '0.6rem', color: 'var(--so-text-muted)' }}>
                                   total sheet
                                 </span>
                               )}
                             </td>
                             <td
                               style={{
-                                padding: '9px 10px',
+                                padding: '9px 8px',
                                 textAlign: 'right',
                                 fontWeight: 700,
+                                whiteSpace: 'nowrap',
                                 fontVariantNumeric: 'tabular-nums',
-                                color:
-                                  r.diff_ref_sheet > 0
-                                    ? 'var(--status-emerald)'
-                                    : r.diff_ref_sheet < 0
-                                      ? 'var(--status-rose)'
-                                      : 'var(--text-muted)'
+                                color: r.diff_ref_sheet > 0 ? 'var(--so-green)' : r.diff_ref_sheet < 0 ? 'var(--so-red)' : 'var(--so-text-muted)'
                               }}
                             >
                               {r.diff_ref_sheet === null
@@ -910,16 +1489,12 @@ export default function StockOpnameRecapPage() {
                             </td>
                             <td
                               style={{
-                                padding: '9px 10px',
+                                padding: '9px 8px',
                                 textAlign: 'right',
                                 fontWeight: 700,
+                                whiteSpace: 'nowrap',
                                 fontVariantNumeric: 'tabular-nums',
-                                color:
-                                  r.diff_odoo_vs_sheet > 0
-                                    ? 'var(--status-sky)'
-                                    : r.diff_odoo_vs_sheet < 0
-                                      ? 'var(--status-amber)'
-                                      : 'var(--text-muted)'
+                                color: r.diff_odoo_vs_sheet !== null && r.diff_odoo_vs_sheet !== 0 ? 'var(--so-amber)' : 'var(--so-text-muted)'
                               }}
                             >
                               {r.diff_odoo_vs_sheet === null
@@ -928,7 +1503,8 @@ export default function StockOpnameRecapPage() {
                             </td>
                           </>
                         )}
-                        <td style={{ padding: '9px 14px', fontSize: '0.73rem', color: 'var(--text-secondary)' }}>
+
+                        <td style={{ padding: '9px 14px 9px 8px', fontSize: '0.72rem', color: 'var(--so-text-2)' }}>
                           {(r.counters || []).join(', ')} ({r.entry_count}x)
                         </td>
                       </tr>
@@ -943,15 +1519,15 @@ export default function StockOpnameRecapPage() {
             <div
               style={{
                 padding: '10px 16px',
-                borderTop: '1px solid var(--border-default)',
-                background: 'var(--bg-card-subtle)',
+                borderTop: '1px solid var(--so-border)',
+                background: 'var(--so-surface-subtle)',
                 display: 'flex',
                 alignItems: 'center',
                 justifyContent: 'space-between',
                 gap: '10px',
                 flexWrap: 'wrap',
-                fontSize: '0.76rem',
-                color: 'var(--text-muted)'
+                fontSize: '0.75rem',
+                color: 'var(--so-text-muted)'
               }}
             >
               <span>
@@ -973,10 +1549,10 @@ export default function StockOpnameRecapPage() {
                       gap: '3px',
                       padding: '5px 10px',
                       borderRadius: '7px',
-                      border: '1px solid var(--border-default)',
-                      background: 'var(--bg-card)',
-                      color: 'var(--text-primary)',
-                      fontSize: '0.75rem',
+                      border: '1px solid var(--so-border-strong)',
+                      background: 'var(--so-surface)',
+                      color: 'var(--so-text)',
+                      fontSize: '0.74rem',
                       fontWeight: 600,
                       cursor: safePage <= 1 ? 'not-allowed' : 'pointer',
                       opacity: safePage <= 1 ? 0.45 : 1
@@ -985,7 +1561,7 @@ export default function StockOpnameRecapPage() {
                     <ChevronLeft size={14} />
                     Prev
                   </button>
-                  <span style={{ fontWeight: 700, color: 'var(--text-primary)', padding: '0 6px' }}>
+                  <span style={{ fontWeight: 700, color: 'var(--so-text)', padding: '0 6px' }}>
                     Halaman {safePage} / {totalPages}
                   </span>
                   <button
@@ -998,10 +1574,10 @@ export default function StockOpnameRecapPage() {
                       gap: '3px',
                       padding: '5px 10px',
                       borderRadius: '7px',
-                      border: '1px solid var(--border-default)',
-                      background: 'var(--bg-card)',
-                      color: 'var(--text-primary)',
-                      fontSize: '0.75rem',
+                      border: '1px solid var(--so-border-strong)',
+                      background: 'var(--so-surface)',
+                      color: 'var(--so-text)',
+                      fontSize: '0.74rem',
                       fontWeight: 600,
                       cursor: safePage >= totalPages ? 'not-allowed' : 'pointer',
                       opacity: safePage >= totalPages ? 0.45 : 1
@@ -1019,21 +1595,9 @@ export default function StockOpnameRecapPage() {
 
       {/* Floating Toast Notification */}
       {toast && (
-        <div
-          style={{
-            position: 'fixed',
-            bottom: '20px',
-            left: '50%',
-            transform: 'translateX(-50%)',
-            zIndex: 80,
-            width: 'calc(100% - 28px)',
-            maxWidth: '480px',
-            pointerEvents: 'none',
-            display: 'flex',
-            justifyContent: 'center'
-          }}
-        >
+        <div className="so-toast-wrap">
           <div
+            className="so-slide-up"
             style={{
               display: 'inline-flex',
               alignItems: 'center',
@@ -1042,8 +1606,9 @@ export default function StockOpnameRecapPage() {
               borderRadius: '14px',
               fontSize: '0.8rem',
               fontWeight: 600,
-              boxShadow: '0 12px 30px rgba(15, 23, 42, 0.32)',
-              background: toast.type === 'error' ? '#e11d48' : '#059669',
+              lineHeight: 1.35,
+              boxShadow: '0 12px 30px rgba(9, 9, 11, 0.35)',
+              background: toast.type === 'error' ? '#b91c1c' : '#15803d',
               color: '#ffffff'
             }}
           >

@@ -8,6 +8,7 @@ import {
 const ENTRY_ACTION = 'stock_opname_entry';
 const CONFIG_ACTION = 'stock_opname_config';
 const REF_CACHE_ACTION = 'stock_opname_ref_cache';
+const APPROVALS_ACTION = 'stock_opname_approvals';
 const SYSTEM_USER_ID = 0;
 const REF_SHEET_RAM_TTL_MS = 5 * 60 * 1000; // 5 minutes in RAM
 const REF_SHEET_DB_TTL_MS = 30 * 60 * 1000; // 30 minutes in Supabase (1 single row)
@@ -528,4 +529,56 @@ export async function getRefSheetStockMap({ url = '', forceRefresh = false } = {
   }
 
   return normalized;
+}
+
+/**
+ * Read all per-SKU Accounting approval & Warehouse upload statuses from single reusable row in Supabase.
+ */
+export async function getSoApprovalsMap() {
+  const { data: rows } = await supabaseServer
+    .from('audit_logs')
+    .select('id, after_data')
+    .eq('user_id', SYSTEM_USER_ID)
+    .eq('action', APPROVALS_ACTION)
+    .eq('reason', 'default')
+    .order('id', { ascending: false })
+    .limit(1);
+
+  return {
+    row_id: rows?.[0]?.id || null,
+    map: rows?.[0]?.after_data && typeof rows[0].after_data === 'object' ? rows[0].after_data : {}
+  };
+}
+
+/**
+ * Merge updates into per-SKU approval map (pass `null` value for a key to delete/uncheck it).
+ */
+export async function updateSoApprovalsMap(patchByKey = {}) {
+  const { row_id, map } = await getSoApprovalsMap();
+  const nextMap = { ...map };
+  for (const [key, val] of Object.entries(patchByKey || {})) {
+    if (val === null) {
+      delete nextMap[key];
+    } else {
+      nextMap[key] = val;
+    }
+  }
+
+  if (row_id) {
+    const { error } = await supabaseServer
+      .from('audit_logs')
+      .update({ after_data: nextMap })
+      .eq('id', row_id);
+    if (error) throw new Error(`Gagal menyimpan status approval Accounting: ${error.message}`);
+  } else {
+    const { error } = await supabaseServer.from('audit_logs').insert({
+      user_id: SYSTEM_USER_ID,
+      action: APPROVALS_ACTION,
+      reason: 'default',
+      after_data: nextMap
+    });
+    if (error) throw new Error(`Gagal membuat status approval Accounting: ${error.message}`);
+  }
+
+  return nextMap;
 }

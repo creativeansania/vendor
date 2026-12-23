@@ -1,6 +1,37 @@
 export const DEFAULT_SO_LOT = 'SO-2026';
 export const QUICK_SO_LOTS = ['SO-2026', '1'];
 
+export const SO_INVENTORY_ACCOUNTS = {
+  bahan_baku: { id: 4191, code: '1171', name: '1171 Persediaan Bahan Baku' },
+  barang_jadi: { id: 4195, code: '1175', name: '1175 Persediaan Barang Jadi' }
+};
+
+export const SO_LOSS_ACCOUNT_OPTIONS = [
+  { id: 161, code: '99900006', label: '99900006 Cash Difference Loss (Other Expense)' },
+  { id: 152, code: '99900001', label: '99900001 Cash Difference Loss (Expense)' },
+  { id: 4379, code: '7299', label: '7299 Biaya Lain-Lain' }
+];
+
+export const SO_GAIN_ACCOUNT_OPTIONS = [
+  { id: 160, code: '99900005', label: '99900005 Cash Difference Gain (Other Income)' },
+  { id: 153, code: '99900002', label: '99900002 Cash Difference Gain (Income)' },
+  { id: 4371, code: '7199', label: '7199 Pendapatan Lain-lain' }
+];
+
+export const SO_JOURNAL_OPTIONS = [
+  { id: 16, code: 'STJ', label: 'STJ — Inventory Valuation' },
+  { id: 11, code: 'MISC', label: 'MISC — Miscellaneous Operations' }
+];
+
+export function resolveInventoryAccountForItem(sheet, uom = '') {
+  const s = String(sheet || '').toUpperCase();
+  const u = String(uom || '').toLowerCase();
+  if (s === 'GREIGE' || s === 'KAIN' || (s === 'TESTING' && ['yard', 'meter', 'roll', 'm', 'yd'].includes(u))) {
+    return SO_INVENTORY_ACCOUNTS.bahan_baku;
+  }
+  return SO_INVENTORY_ACCOUNTS.barang_jadi;
+}
+
 export const SO_WAREHOUSES = [
   { code: 'WHGB', name: 'Gudang Gedebage', locationId: 8, locationName: 'WHGB/Stock' },
   { code: 'WHSX', name: 'Gudang Susantex', locationId: 188, locationName: 'WHSX/Stock' },

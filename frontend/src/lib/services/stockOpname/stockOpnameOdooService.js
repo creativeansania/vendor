@@ -2,7 +2,8 @@ import { adminOdooClient } from '../../odoo/odooClient.js';
 import {
   DEFAULT_SO_LOT,
   SO_SHEET_BY_KEY,
-  SO_WAREHOUSE_BY_CODE
+  SO_WAREHOUSE_BY_CODE,
+  resolveInventoryAccountForItem
 } from './stockOpnameConfig.js';
 
 const CATALOG_CACHE_TTL_MS = 10 * 60 * 1000; // 10 minutes
@@ -163,6 +164,173 @@ export async function getOdooOnHandMap({ warehouseCodes = ['WHGB', 'WHSX', 'WHRD
     }
   }
   return totals;
+}
+
+/**
+ * Fetch product standard_price (Cost/HPP) map by product_id.
+ */
+export async function getOdooProductCostMap(productIds = []) {
+  const cleanProdIds = Array.from(new Set(productIds.map(Number).filter((n) => n > 0)));
+  if (cleanProdIds.length === 0) return {};
+
+  await adminOdooClient.authenticate();
+  const rows = await adminOdooClient.executeKw(
+    'product.product',
+    'read',
+    [cleanProdIds, ['id', 'standard_price']]
+  );
+
+  const costMap = {};
+  for (const p of rows || []) {
+    costMap[p.id] = Number(p.standard_price || 0);
+  }
+  return costMap;
+}
+
+/**
+ * Create a balanced DRAFT Journal Entry in Odoo for Stock Opname differences:
+ * - GREIGE & KAIN -> 1171 Persediaan Bahan Baku (4191)
+ * - FG / Kerudung -> 1175 Persediaan Barang Jadi (4195)
+ * - Diff < 0 (Shortage): Debit Difference Loss / Credit Inventory
+ * - Diff > 0 (Surplus):  Debit Inventory / Credit Difference Gain
+ */
+export async function createAccountingDraftJournalEntry({
+  items = [],
+  lossAccountId = 161,
+  gainAccountId = 160,
+  journalId = 16,
+  checkedBy = 'Accounting',
+  jeDate = ''
+}) {
+  const validItems = (items || []).filter((it) => Number(it.odoo_product_id) > 0);
+  if (validItems.length === 0) {
+    throw new Error('Tidak ada item Odoo valid untuk dibuatkan Journal Entry.');
+  }
+
+  const moveLines = [];
+  let totalLoss = 0;
+  let totalGain = 0;
+  let valuedItemCount = 0;
+
+  for (const it of validItems) {
+    const diffQty = Number(it.diff_qty || 0);
+    const cost = Number(it.unit_cost || 0);
+    const rawVal = diffQty * cost;
+    const absAmount = Math.round(Math.abs(rawVal) * 100) / 100;
+    if (absAmount <= 0) continue;
+
+    valuedItemCount += 1;
+    const invAcc = resolveInventoryAccountForItem(it.sheet, it.uom);
+    const skuTag = it.sku && it.sku !== '-' ? `[${it.sku}] ` : '';
+    const lotTag = it.lot_name ? ` (Lot: ${it.lot_name})` : '';
+    const signStr = diffQty > 0 ? `+${diffQty}` : `${diffQty}`;
+    const desc = `SO [${it.warehouse_code}] ${skuTag}${it.product_name}${lotTag} (${signStr} ${it.uom} @ ${Math.round(cost)})`;
+
+    if (diffQty > 0) {
+      // Surplus / Gain: Debit Inventory, Credit Difference Gain
+      totalGain = Math.round((totalGain + absAmount) * 100) / 100;
+      moveLines.push([
+        0,
+        0,
+        {
+          account_id: invAcc.id,
+          product_id: Number(it.odoo_product_id),
+          quantity: Math.abs(diffQty),
+          name: desc,
+          debit: absAmount,
+          credit: 0
+        }
+      ]);
+      moveLines.push([
+        0,
+        0,
+        {
+          account_id: Number(gainAccountId),
+          product_id: Number(it.odoo_product_id),
+          quantity: Math.abs(diffQty),
+          name: `Gain ${desc}`,
+          debit: 0,
+          credit: absAmount
+        }
+      ]);
+    } else {
+      // Shortage / Loss: Debit Difference Loss, Credit Inventory
+      totalLoss = Math.round((totalLoss + absAmount) * 100) / 100;
+      moveLines.push([
+        0,
+        0,
+        {
+          account_id: Number(lossAccountId),
+          product_id: Number(it.odoo_product_id),
+          quantity: Math.abs(diffQty),
+          name: `Loss ${desc}`,
+          debit: absAmount,
+          credit: 0
+        }
+      ]);
+      moveLines.push([
+        0,
+        0,
+        {
+          account_id: invAcc.id,
+          product_id: Number(it.odoo_product_id),
+          quantity: Math.abs(diffQty),
+          name: desc,
+          debit: 0,
+          credit: absAmount
+        }
+      ]);
+    }
+  }
+
+  if (moveLines.length === 0) {
+    return {
+      created: false,
+      je_id: null,
+      je_name: null,
+      valued_item_count: 0,
+      total_loss: 0,
+      total_gain: 0,
+      message: 'Semua item terpilih memiliki nilai selisih Rp 0 (tidak perlu Journal Entry).'
+    };
+  }
+
+  await adminOdooClient.authenticate();
+
+  const whSet = Array.from(new Set(validItems.map((i) => i.warehouse_code))).join(',');
+  const sheetSet = Array.from(new Set(validItems.map((i) => i.sheet))).slice(0, 3).join(',');
+  const dateStr = jeDate && /^\d{4}-\d{2}-\d{2}$/.test(jeDate)
+    ? jeDate
+    : new Date(Date.now() + 7 * 60 * 60 * 1000).toISOString().slice(0, 10);
+
+  const jeId = await adminOdooClient.executeKw('account.move', 'create', [
+    {
+      move_type: 'entry',
+      journal_id: Number(journalId),
+      company_id: 1,
+      date: dateStr,
+      ref: `Stock Opname [${whSet}] ${sheetSet} (${valuedItemCount} SKU · Cek: ${checkedBy})`,
+      line_ids: moveLines
+    }
+  ]);
+
+  const createdRows = await adminOdooClient.executeKw('account.move', 'read', [
+    [jeId],
+    ['id', 'name', 'state', 'ref', 'date', 'amount_total']
+  ]);
+  const createdJe = createdRows?.[0] || { id: jeId, name: `Draft #${jeId}`, state: 'draft' };
+
+  return {
+    created: true,
+    je_id: createdJe.id,
+    je_name: createdJe.name && createdJe.name !== '/' ? createdJe.name : `Draft JE #${createdJe.id}`,
+    je_url: `${(process.env.ODOO_URL || 'https://kanti-sehati-sukses.odoo.com').replace(/\/$/, '')}/odoo/accounting/journal-entries/${createdJe.id}`,
+    state: createdJe.state || 'draft',
+    date: createdJe.date || dateStr,
+    valued_item_count: valuedItemCount,
+    total_loss: totalLoss,
+    total_gain: totalGain
+  };
 }
 
 /**
