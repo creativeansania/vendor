@@ -1,13 +1,12 @@
 'use client';
 
-import { useState, useEffect, useCallback, useMemo } from 'react';
+import { useState, useEffect, useCallback, useMemo, useRef } from 'react';
 import Link from 'next/link';
 import {
   ArrowLeft,
   FileSpreadsheet,
   Download,
   RefreshCw,
-  UploadCloud,
   CheckCircle2,
   AlertTriangle,
   ExternalLink,
@@ -51,12 +50,11 @@ export default function StockOpnameRecapPage() {
   const [totalEntries, setTotalEntries] = useState(0);
   const [loading, setLoading] = useState(true);
 
-  // Google Sheets sync status (URL stored securely on server)
+  // Google Sheets status (Sync Sheets berada di halaman /so)
   const [sheetConnected, setSheetConnected] = useState(false);
   const [sheetViewUrl, setSheetViewUrl] = useState('');
   const [refSheetConnected, setRefSheetConnected] = useState(false);
   const [refSheetMeta, setRefSheetMeta] = useState(null);
-  const [syncingSheet, setSyncingSheet] = useState(false);
 
   // Selectable Odoo Physical Inventory Upload (All Sheets)
   const [selectedKeys, setSelectedKeys] = useState([]);
@@ -65,7 +63,14 @@ export default function StockOpnameRecapPage() {
   const [pushingOdoo, setPushingOdoo] = useState(false);
   const [odooResult, setOdooResult] = useState(null);
 
-  const [feedback, setFeedback] = useState({ text: '', type: '' });
+  // Floating toast (always visible even when scrolled down)
+  const [toast, setToast] = useState(null);
+  const toastTimerRef = useRef(null);
+  const showToast = useCallback((text, type = 'success') => {
+    setToast({ text, type });
+    if (toastTimerRef.current) clearTimeout(toastTimerRef.current);
+    toastTimerRef.current = setTimeout(() => setToast(null), 4000);
+  }, []);
 
   const loadRecap = useCallback(async (forceRefreshRef = false) => {
     setLoading(true);
@@ -94,11 +99,11 @@ export default function StockOpnameRecapPage() {
       const validKeys = new Set(loaded.filter((r) => r.odoo_product_id).map((r) => r.key));
       setSelectedKeys((prev) => prev.filter((k) => validKeys.has(k)));
     } catch (err) {
-      setFeedback({ text: err.message, type: 'error' });
+      showToast(err.message, 'error');
     } finally {
       setLoading(false);
     }
-  }, [filterWarehouse, filterSheet, includeOdoo, includeRefSheet]);
+  }, [filterWarehouse, filterSheet, includeOdoo, includeRefSheet, showToast]);
 
   useEffect(() => {
     loadRecap();
@@ -165,28 +170,6 @@ export default function StockOpnameRecapPage() {
     }
   };
 
-  const handleFullSyncSheet = async () => {
-    setSyncingSheet(true);
-    setFeedback({ text: '', type: '' });
-    try {
-      const res = await fetch('/api/stock-opname/recap', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ action: 'full_sync_sheet' })
-      });
-      const json = await res.json();
-      if (!res.ok || !json.success) throw new Error(json.message);
-      setFeedback({
-        text: `Sinkronisasi Google Sheets selesai: ${json.synced_entries} baris log & ${json.synced_recaps} baris REKAP pada ${json.sheets?.length || 11} tab.`,
-        type: 'success'
-      });
-    } catch (err) {
-      setFeedback({ text: err.message, type: 'error' });
-    } finally {
-      setSyncingSheet(false);
-    }
-  };
-
   const handleExportCsv = () => {
     const headers = [
       'Sheet',
@@ -232,7 +215,7 @@ export default function StockOpnameRecapPage() {
 
   const handlePushSelectedOdoo = async (applyImmediately) => {
     if (selectedKeys.length === 0 && !zeroUncountedInSheet) {
-      setFeedback({ text: 'Centang minimal 1 produk di tabel rekap yang ingin di-upload ke Odoo.', type: 'error' });
+      showToast('Centang minimal 1 produk di tabel rekap yang ingin di-upload ke Odoo.', 'error');
       return;
     }
 
@@ -252,7 +235,6 @@ export default function StockOpnameRecapPage() {
 
     setPushingOdoo(true);
     setOdooResult(null);
-    setFeedback({ text: '', type: '' });
     try {
       const res = await fetch('/api/stock-opname/recap', {
         method: 'POST',
@@ -270,15 +252,15 @@ export default function StockOpnameRecapPage() {
       const json = await res.json();
       if (!res.ok || !json.success) throw new Error(json.message);
       setOdooResult(json);
-      setFeedback({
-        text: `Upload ke Odoo selesai (${json.updated_count} baris quant diproses${
-          json.applied ? ' — sudah di-Apply ke stok Odoo!' : ' — Counted terisi, siap dicek di Physical Inventory Odoo!'
+      showToast(
+        `Upload ke Odoo selesai (${json.updated_count} baris quant${
+          json.applied ? ' — sudah di-Apply!' : ' — Counted terisi, siap dicek di Odoo!'
         })`,
-        type: 'success'
-      });
+        'success'
+      );
       await loadRecap();
     } catch (err) {
-      setFeedback({ text: err.message, type: 'error' });
+      showToast(err.message, 'error');
     } finally {
       setPushingOdoo(false);
     }
@@ -345,30 +327,6 @@ export default function StockOpnameRecapPage() {
                 <span>Buka Sheets</span>
               </a>
             )}
-            {sheetConnected && (
-              <button
-                type="button"
-                onClick={handleFullSyncSheet}
-                disabled={syncingSheet}
-                style={{
-                  display: 'inline-flex',
-                  alignItems: 'center',
-                  gap: '6px',
-                  padding: '8px 12px',
-                  borderRadius: '10px',
-                  border: 'none',
-                  background: '#059669',
-                  color: '#ffffff',
-                  fontSize: '0.78rem',
-                  fontWeight: 700,
-                  cursor: syncingSheet ? 'not-allowed' : 'pointer',
-                  opacity: syncingSheet ? 0.65 : 1
-                }}
-              >
-                <UploadCloud size={14} />
-                <span>{syncingSheet ? 'Syncing...' : 'Sync Semua Tab ke Sheets'}</span>
-              </button>
-            )}
             <button
               type="button"
               onClick={handleExportCsv}
@@ -417,26 +375,6 @@ export default function StockOpnameRecapPage() {
       </header>
 
       <main style={{ maxWidth: '1160px', margin: '0 auto', padding: '16px', display: 'flex', flexDirection: 'column', gap: '16px' }}>
-        {feedback.text && (
-          <div
-            style={{
-              padding: '11px 14px',
-              borderRadius: '11px',
-              fontSize: '0.82rem',
-              fontWeight: 600,
-              display: 'flex',
-              alignItems: 'center',
-              gap: '8px',
-              background: feedback.type === 'success' ? 'var(--status-emerald-bg)' : 'var(--status-rose-bg)',
-              border: `1px solid ${feedback.type === 'success' ? 'var(--status-emerald-border)' : 'var(--status-rose-border)'}`,
-              color: feedback.type === 'success' ? 'var(--status-emerald)' : 'var(--status-rose)'
-            }}
-          >
-            {feedback.type === 'success' ? <CheckCircle2 size={16} /> : <AlertTriangle size={16} />}
-            <span>{feedback.text}</span>
-          </div>
-        )}
-
         {/* Status Koneksi Google Spreadsheet */}
         <section
           style={{
@@ -474,7 +412,7 @@ export default function StockOpnameRecapPage() {
                 {refSheetConnected ? ' · Pembanding Sheet 2027 Aktif' : ''}
               </div>
               <div style={{ fontSize: '0.73rem', color: 'var(--text-muted)' }}>
-                Setiap input petugas otomatis masuk ke 11 tab produk. Klik <strong>Sync Semua Tab ke Sheets</strong> setelah ada edit/hapus agar tab REKAP ikut terbaru.
+                Pembandingan 3 arah: Total Fisik SO vs On Hand Odoo vs Sheet 2027. Tombol Sync Sheets tersedia di halaman Input SO (/so).
                 {refSheetMeta ? ` (${formatNum(refSheetMeta.sku_count)} SKU dari ${refSheetMeta.tabs_scanned} tab Sheet 2027)` : ''}
               </div>
             </div>
@@ -1044,6 +982,42 @@ export default function StockOpnameRecapPage() {
           )}
         </section>
       </main>
+
+      {/* Floating Toast Notification */}
+      {toast && (
+        <div
+          style={{
+            position: 'fixed',
+            bottom: '20px',
+            left: '50%',
+            transform: 'translateX(-50%)',
+            zIndex: 80,
+            width: 'calc(100% - 28px)',
+            maxWidth: '480px',
+            pointerEvents: 'none',
+            display: 'flex',
+            justifyContent: 'center'
+          }}
+        >
+          <div
+            style={{
+              display: 'inline-flex',
+              alignItems: 'center',
+              gap: '8px',
+              padding: '11px 16px',
+              borderRadius: '14px',
+              fontSize: '0.8rem',
+              fontWeight: 600,
+              boxShadow: '0 12px 30px rgba(15, 23, 42, 0.32)',
+              background: toast.type === 'error' ? '#e11d48' : '#059669',
+              color: '#ffffff'
+            }}
+          >
+            {toast.type === 'error' ? <AlertTriangle size={16} /> : <CheckCircle2 size={16} />}
+            <span>{toast.text}</span>
+          </div>
+        </div>
+      )}
     </div>
   );
 }

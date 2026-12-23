@@ -15,6 +15,7 @@ import {
   BarChart3,
   FileSpreadsheet,
   RefreshCw,
+  UploadCloud,
   User,
   Warehouse,
   ChevronLeft,
@@ -137,6 +138,7 @@ export default function StockOpnameInputPage() {
   const [historyPage, setHistoryPage] = useState(1);
   const HISTORY_PAGE_SIZE = 20;
   const [submitting, setSubmitting] = useState(false);
+  const [syncingSheet, setSyncingSheet] = useState(false);
   const [sheetConnected, setSheetConnected] = useState(false);
   const [sheetViewUrl, setSheetViewUrl] = useState('');
 
@@ -165,8 +167,30 @@ export default function StockOpnameInputPage() {
     if (toastTimerRef.current) clearTimeout(toastTimerRef.current);
     toastTimerRef.current = setTimeout(() => {
       setToast(null);
-    }, 3200);
+    }, 3600);
   }, []);
+
+  const handleFullSyncSheet = async () => {
+    setSyncingSheet(true);
+    try {
+      const res = await fetch('/api/stock-opname/recap', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ action: 'full_sync_sheet' })
+      });
+      const json = await res.json();
+      if (!res.ok || !json.success) throw new Error(json.message || 'Gagal sinkronisasi ke Google Sheets.');
+      showToast(
+        `Sync Google Sheets berhasil: ${json.synced_entries} baris & ${json.synced_recaps} rekap (${json.sheets?.length || 11} tab)`,
+        'success'
+      );
+      await loadEntries();
+    } catch (err) {
+      showToast(`Gagal sync ke Google Sheets: ${err.message}`, 'error');
+    } finally {
+      setSyncingSheet(false);
+    }
+  };
 
   // Restore saved counter name & warehouse from localStorage
   useEffect(() => {
@@ -177,14 +201,28 @@ export default function StockOpnameInputPage() {
       if (['WHGB', 'WHSX', 'WHRDM'].includes(savedWh)) {
         setWarehouseCode(savedWh);
       }
-      // Open session modal automatically only on first visit if name is empty
-      if (!savedName.trim()) {
+      // Open session modal automatically on mobile only if name is empty
+      if (!savedName.trim() && typeof window !== 'undefined' && window.innerWidth < 768) {
         setDraftName('');
         setDraftWarehouse(['WHGB', 'WHSX', 'WHRDM'].includes(savedWh) ? savedWh : 'WHGB');
         setSessionModalOpen(true);
       }
     } catch {}
   }, []);
+
+  const handleCounterInlineChange = (val) => {
+    setCounterName(val);
+    try {
+      localStorage.setItem('kss_so_counter_name', val);
+    } catch {}
+  };
+
+  const handleWarehouseInlineChange = (code) => {
+    setWarehouseCode(code);
+    try {
+      localStorage.setItem('kss_so_warehouse', code);
+    } catch {}
+  };
 
   const openSessionModal = () => {
     setDraftName(counterName);
@@ -389,12 +427,18 @@ export default function StockOpnameInputPage() {
       }
 
       const saved = json.entry;
-      showToast(
-        `Tersimpan: ${formatNum(saved.qty)} ${saved.uom}${
-          parsed.rolls.length > 1 ? ` (${parsed.rolls.length} roll)` : ''
-        }${saved.sheet_synced ? ' · ✓ Sheets' : ''}`,
-        'success'
-      );
+      const rollLabel = parsed.rolls.length > 1 ? ` (${parsed.rolls.length} roll)` : '';
+      if (saved.sheet_synced) {
+        showToast(
+          `Berhasil tersimpan & masuk Google Sheets: ${formatNum(saved.qty)} ${saved.uom}${rollLabel}`,
+          'success'
+        );
+      } else {
+        showToast(
+          `Tersimpan (${formatNum(saved.qty)} ${saved.uom}${rollLabel}), tapi belum masuk Google Sheets — klik Sync Sheets.`,
+          'warning'
+        );
+      }
 
       setQty('');
       setLotName('');
@@ -417,7 +461,7 @@ export default function StockOpnameInputPage() {
       const json = await res.json();
       if (!res.ok || !json.success) throw new Error(json.message);
       setEditingId(null);
-      showToast('Perubahan Qty tersimpan.', 'success');
+      showToast('Qty diubah — klik tombol Sync Sheets di atas agar Google Sheets ikut terupdate.', 'warning');
       await loadEntries();
     } catch (err) {
       showToast(err.message, 'error');
@@ -432,7 +476,7 @@ export default function StockOpnameInputPage() {
       const res = await fetch(`/api/stock-opname/entries?id=${entry.id}`, { method: 'DELETE' });
       const json = await res.json();
       if (!res.ok || !json.success) throw new Error(json.message);
-      showToast('Input berhasil dihapus.', 'success');
+      showToast('Input dihapus — klik tombol Sync Sheets di atas agar Google Sheets ikut terupdate.', 'warning');
       await loadEntries();
     } catch (err) {
       showToast(err.message, 'error');
@@ -466,106 +510,177 @@ export default function StockOpnameInputPage() {
   return (
     <div className="so-viewport">
       <div className="so-shell">
-        {/* 1. STICKY HEADER & COMPACT SESSION BAR */}
+        {/* 1. STICKY HEADER & MOBILE COMPACT SESSION BAR */}
         <header className="so-header">
-          <div className="so-header-top">
-            <div className="so-brand">
-              <div className="so-brand-icon">
-                <ClipboardList size={19} />
-              </div>
-              <div style={{ minWidth: 0 }}>
-                <h1 className="so-brand-title">Stock Opname</h1>
-                <div className="so-brand-sub">
-                  <span>Multi-petugas</span>
-                  <span>•</span>
-                  <span style={{ display: 'inline-flex', alignItems: 'center', gap: '4px', color: sheetConnected ? 'var(--status-emerald)' : 'var(--text-muted)' }}>
-                    {sheetConnected && <span className="so-status-dot" />}
-                    {sheetConnected ? 'Terhubung Sheets' : 'Mode Sistem'}
-                  </span>
+          <div className="so-header-inner">
+            <div className="so-header-top">
+              <div className="so-brand">
+                <div className="so-brand-icon">
+                  <ClipboardList size={19} />
+                </div>
+                <div style={{ minWidth: 0 }}>
+                  <h1 className="so-brand-title">Stock Opname</h1>
+                  <div className="so-brand-sub">
+                    <span>Multi-petugas</span>
+                    <span>•</span>
+                    <span style={{ display: 'inline-flex', alignItems: 'center', gap: '4px', color: sheetConnected ? 'var(--status-emerald)' : 'var(--text-muted)' }}>
+                      {sheetConnected && <span className="so-status-dot" />}
+                      {sheetConnected ? 'Terhubung Sheets' : 'Mode Sistem'}
+                    </span>
+                  </div>
                 </div>
               </div>
+
+              <div className="so-header-actions">
+                <ThemeToggle />
+                {sheetConnected && (
+                  <button
+                    type="button"
+                    onClick={handleFullSyncSheet}
+                    disabled={syncingSheet}
+                    className="so-sync-btn"
+                    title="Sync semua 11 tab & tab REKAP ke Google Sheets"
+                  >
+                    <UploadCloud size={14} className={syncingSheet ? 'so-spin' : ''} />
+                    <span className="so-hide-xs">{syncingSheet ? 'Syncing...' : 'Sync Sheets'}</span>
+                  </button>
+                )}
+                {sheetViewUrl && (
+                  <a
+                    href={sheetViewUrl}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    style={{
+                      height: '36px',
+                      width: '36px',
+                      borderRadius: '11px',
+                      border: '1px solid var(--status-emerald-border)',
+                      background: 'var(--status-emerald-bg)',
+                      color: 'var(--status-emerald)',
+                      display: 'inline-flex',
+                      alignItems: 'center',
+                      justifyContent: 'center',
+                      textDecoration: 'none'
+                    }}
+                    title="Buka Google Sheets"
+                  >
+                    <FileSpreadsheet size={16} />
+                  </a>
+                )}
+                <Link href="/so/rekap" className="so-rekap-btn">
+                  <BarChart3 size={14} />
+                  <span>Rekap</span>
+                </Link>
+              </div>
             </div>
 
-            <div className="so-header-actions">
-              <ThemeToggle />
-              {sheetViewUrl && (
-                <a
-                  href={sheetViewUrl}
-                  target="_blank"
-                  rel="noopener noreferrer"
+            {/* Compact Session Sub-Bar (Mobile Only) */}
+            <div className="so-session-bar-mobile">
+              <div className="so-session-info">
+                <span
                   style={{
-                    height: '36px',
-                    width: '36px',
-                    borderRadius: '12px',
-                    border: '1px solid var(--status-emerald-border)',
-                    background: 'var(--status-emerald-bg)',
-                    color: 'var(--status-emerald)',
                     display: 'inline-flex',
                     alignItems: 'center',
-                    justifyContent: 'center',
-                    textDecoration: 'none'
+                    gap: '5px',
+                    fontWeight: 600,
+                    color: counterName.trim() ? 'var(--text-primary)' : 'var(--status-rose)',
+                    overflow: 'hidden',
+                    textOverflow: 'ellipsis',
+                    whiteSpace: 'nowrap'
                   }}
-                  title="Buka Google Sheets"
                 >
-                  <FileSpreadsheet size={16} />
-                </a>
-              )}
-              <Link href="/so/rekap" className="so-rekap-btn">
-                <BarChart3 size={14} />
-                <span>Rekap</span>
-              </Link>
-            </div>
-          </div>
-
-          {/* Compact Session Sub-Bar */}
-          <div className="so-session-bar">
-            <div className="so-session-info">
-              <span
-                style={{
-                  display: 'inline-flex',
-                  alignItems: 'center',
-                  gap: '5px',
-                  fontWeight: 600,
-                  color: counterName.trim() ? 'var(--text-primary)' : 'var(--status-rose)',
-                  overflow: 'hidden',
-                  textOverflow: 'ellipsis',
-                  whiteSpace: 'nowrap'
-                }}
-              >
-                <User size={14} style={{ color: 'var(--status-indigo)', flexShrink: 0 }} />
-                <span>{counterName.trim() || 'Isi Nama Petugas'}</span>
-              </span>
-              <span style={{ color: 'var(--border-strong)' }}>•</span>
-              <span
-                style={{
-                  display: 'inline-flex',
-                  alignItems: 'center',
-                  gap: '5px',
-                  color: 'var(--text-secondary)',
-                  overflow: 'hidden',
-                  textOverflow: 'ellipsis',
-                  whiteSpace: 'nowrap'
-                }}
-              >
-                <Warehouse size={14} style={{ color: 'var(--text-muted)', flexShrink: 0 }} />
-                <span>
-                  {activeWh.code} ({activeWh.name.replace('Gudang ', '')})
+                  <User size={14} style={{ color: 'var(--status-indigo)', flexShrink: 0 }} />
+                  <span>{counterName.trim() || 'Isi Nama Petugas'}</span>
                 </span>
-              </span>
+                <span style={{ color: 'var(--border-strong)' }}>•</span>
+                <span
+                  style={{
+                    display: 'inline-flex',
+                    alignItems: 'center',
+                    gap: '5px',
+                    color: 'var(--text-secondary)',
+                    overflow: 'hidden',
+                    textOverflow: 'ellipsis',
+                    whiteSpace: 'nowrap'
+                  }}
+                >
+                  <Warehouse size={14} style={{ color: 'var(--text-muted)', flexShrink: 0 }} />
+                  <span>
+                    {activeWh.code} ({activeWh.name.replace('Gudang ', '')})
+                  </span>
+                </span>
+              </div>
+              <button type="button" onClick={openSessionModal} className="so-session-change-btn">
+                Ganti
+              </button>
             </div>
-            <button type="button" onClick={openSessionModal} className="so-session-change-btn">
-              Ganti
-            </button>
           </div>
         </header>
 
         {/* MAIN CONTENT */}
         <main className="so-main">
-          {/* 2. HORIZONTAL SCROLLABLE SHEET PILLS */}
+          {/* Desktop Identity Card (tampilan biasa di desktop tetap utuh; di HP digantikan sub-bar + modal) */}
+          <section className="so-card so-desktop-identity" style={{ padding: '14px 16px' }}>
+            <div>
+              <label style={{ display: 'flex', alignItems: 'center', gap: '5px', fontSize: '12px', fontWeight: 700, color: 'var(--text-secondary)', marginBottom: '6px' }}>
+                <User size={13} />
+                <span>Nama Petugas Penginput</span>
+              </label>
+              <input
+                type="text"
+                value={counterName}
+                onChange={(e) => handleCounterInlineChange(e.target.value)}
+                placeholder="Ketik nama Anda (misal: Budi / Caca)..."
+                className="so-field-input"
+                style={{
+                  borderColor: counterName.trim() ? undefined : 'var(--status-rose)'
+                }}
+              />
+            </div>
+
+            <div>
+              <label style={{ display: 'flex', alignItems: 'center', gap: '5px', fontSize: '12px', fontWeight: 700, color: 'var(--text-secondary)', marginBottom: '6px' }}>
+                <Warehouse size={13} />
+                <span>Pilih Gudang</span>
+              </label>
+              <div style={{ display: 'grid', gridTemplateColumns: 'repeat(3, 1fr)', gap: '8px' }}>
+                {SO_WAREHOUSES.map((w) => {
+                  const active = warehouseCode === w.code;
+                  return (
+                    <button
+                      key={w.code}
+                      type="button"
+                      onClick={() => handleWarehouseInlineChange(w.code)}
+                      style={{
+                        height: '44px',
+                        padding: '4px 6px',
+                        borderRadius: '11px',
+                        border: active ? '1.5px solid #4f46e5' : '1px solid var(--border-default)',
+                        background: active ? 'var(--status-indigo-bg)' : 'var(--bg-card-subtle)',
+                        color: active ? 'var(--status-indigo)' : 'var(--text-secondary)',
+                        fontWeight: active ? 800 : 600,
+                        fontSize: '12.5px',
+                        cursor: 'pointer',
+                        textAlign: 'center',
+                        lineHeight: 1.2
+                      }}
+                    >
+                      <div>{w.code}</div>
+                      <div style={{ fontSize: '10px', fontWeight: 500, opacity: 0.8 }}>
+                        {w.name.replace('Gudang ', '')}
+                      </div>
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+          </section>
+
+          {/* 2. SHEET PILLS (Horizontal Scroll di HP, Wrap rapi di Desktop) */}
           <section aria-label="Pilih Sheet Kelompok Produk">
             <div className="so-pills-header">
               <h2 className="so-pills-title">Sheet / Kelompok Produk ({SO_SHEETS.length})</h2>
-              <span style={{ fontSize: '11px', color: 'var(--text-muted)', display: 'inline-flex', alignItems: 'center', gap: '2px' }}>
+              <span className="so-pills-hint">
                 Geser
                 <ChevronRight size={12} />
               </span>
@@ -1538,7 +1653,7 @@ export default function StockOpnameInputPage() {
         </div>
       )}
 
-      {/* FLOATING TOAST NOTIFICATION */}
+      {/* FLOATING TOAST NOTIFICATION (Selalu terlihat walau di posisi layar bawah) */}
       {toast && (
         <div className="so-toast-wrap">
           <div
@@ -1547,16 +1662,26 @@ export default function StockOpnameInputPage() {
               display: 'inline-flex',
               alignItems: 'center',
               gap: '8px',
-              padding: '10px 14px',
-              borderRadius: '999px',
+              padding: '11px 16px',
+              borderRadius: '14px',
               fontSize: '12.5px',
               fontWeight: 600,
-              boxShadow: '0 10px 28px rgba(15, 23, 42, 0.25)',
-              background: toast.type === 'error' ? '#e11d48' : '#059669',
+              lineHeight: 1.35,
+              boxShadow: '0 12px 30px rgba(15, 23, 42, 0.32)',
+              background:
+                toast.type === 'error'
+                  ? '#e11d48'
+                  : toast.type === 'warning'
+                    ? '#d97706'
+                    : '#059669',
               color: '#ffffff'
             }}
           >
-            {toast.type === 'error' ? <AlertTriangle size={15} /> : <CheckCircle2 size={15} />}
+            {toast.type === 'error' || toast.type === 'warning' ? (
+              <AlertTriangle size={16} style={{ flexShrink: 0 }} />
+            ) : (
+              <CheckCircle2 size={16} style={{ flexShrink: 0 }} />
+            )}
             <span>{toast.text}</span>
           </div>
         </div>

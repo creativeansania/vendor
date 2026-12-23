@@ -1,13 +1,13 @@
 @import url('https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap');
 
 /* ==========================================================================
-   Stock Opname Mobile-First UI (Matching Google Sites Prototype + Dark/Light)
+   Stock Opname UI — Mobile-First (Google Sites Prototype) + Full Desktop (960px)
    ========================================================================== */
 
 .so-viewport {
   min-height: 100vh;
   width: 100%;
-  background: #f1f5f9;
+  background: #f8fafc;
   color: #0f172a;
   font-family: 'Inter', 'Plus Jakarta Sans', -apple-system, BlinkMacSystemFont, sans-serif;
   transition: background-color 0.2s ease, color 0.2s ease;
@@ -15,33 +15,24 @@
 
 [data-theme="dark"] .so-viewport,
 html.dark .so-viewport {
-  background: #020617;
+  background: #0b0f19;
   color: #f1f5f9;
 }
 
 .so-shell {
   width: 100%;
-  max-width: 480px;
   min-height: 100vh;
   margin: 0 auto;
-  background: #f8fafc;
-  box-shadow: 0 20px 50px -12px rgba(15, 23, 42, 0.14);
   display: flex;
   flex-direction: column;
 }
 
-[data-theme="dark"] .so-shell,
-html.dark .so-shell {
-  background: #0f172a;
-  box-shadow: 0 20px 50px -12px rgba(0, 0, 0, 0.6);
-}
-
-/* Sticky Header + Compact Session Bar */
+/* Sticky Header */
 .so-header {
   position: sticky;
   top: 0;
   z-index: 30;
-  background: rgba(255, 255, 255, 0.94);
+  background: rgba(255, 255, 255, 0.95);
   backdrop-filter: blur(12px);
   -webkit-backdrop-filter: blur(12px);
   border-bottom: 1px solid #e2e8f0;
@@ -49,12 +40,18 @@ html.dark .so-shell {
 
 [data-theme="dark"] .so-header,
 html.dark .so-header {
-  background: rgba(15, 23, 42, 0.94);
-  border-bottom-color: #1e293b;
+  background: rgba(19, 27, 46, 0.95);
+  border-bottom-color: #26354f;
+}
+
+.so-header-inner {
+  width: 100%;
+  max-width: 960px;
+  margin: 0 auto;
 }
 
 .so-header-top {
-  padding: 12px 16px;
+  padding: 10px 14px;
   display: flex;
   align-items: center;
   justify-content: space-between;
@@ -71,7 +68,7 @@ html.dark .so-header {
 .so-brand-icon {
   width: 36px;
   height: 36px;
-  border-radius: 12px;
+  border-radius: 11px;
   background: #eef2ff;
   border: 1px solid #e0e7ff;
   color: #4f46e5;
@@ -138,17 +135,47 @@ html.dark .so-brand-sub {
   flex-shrink: 0;
 }
 
+.so-sync-btn {
+  height: 36px;
+  padding: 0 11px;
+  border-radius: 11px;
+  border: none;
+  background: #059669;
+  color: #ffffff;
+  font-size: 12px;
+  font-weight: 600;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  cursor: pointer;
+  box-shadow: 0 1px 3px rgba(5, 150, 105, 0.28);
+  transition: background-color 0.15s ease, transform 0.12s ease, opacity 0.15s ease;
+}
+
+.so-sync-btn:hover {
+  background: #047857;
+}
+
+.so-sync-btn:active {
+  transform: scale(0.98);
+}
+
+.so-sync-btn:disabled {
+  opacity: 0.6;
+  cursor: not-allowed;
+}
+
 .so-rekap-btn {
   height: 36px;
-  padding: 0 12px;
-  border-radius: 12px;
+  padding: 0 11px;
+  border-radius: 11px;
   background: #4f46e5;
   color: #ffffff;
   font-size: 12px;
   font-weight: 600;
   display: inline-flex;
   align-items: center;
-  gap: 6px;
+  gap: 5px;
   text-decoration: none;
   box-shadow: 0 1px 3px rgba(79, 70, 229, 0.3);
   transition: background-color 0.15s ease, transform 0.12s ease;
@@ -162,9 +189,16 @@ html.dark .so-brand-sub {
   transform: scale(0.98);
 }
 
-/* Compact Session Sub-Bar */
-.so-session-bar {
-  padding: 8px 16px;
+/* Mobile-only compact label hiding on very narrow screens */
+@media (max-width: 400px) {
+  .so-hide-xs {
+    display: none;
+  }
+}
+
+/* Compact Session Sub-Bar (Mobile only — Desktop uses full inline Identity Card) */
+.so-session-bar-mobile {
+  padding: 8px 14px;
   background: rgba(248, 250, 252, 0.92);
   border-top: 1px solid #f1f5f9;
   display: flex;
@@ -173,10 +207,25 @@ html.dark .so-brand-sub {
   gap: 8px;
 }
 
-[data-theme="dark"] .so-session-bar,
-html.dark .so-session-bar {
-  background: rgba(30, 41, 59, 0.72);
+[data-theme="dark"] .so-session-bar-mobile,
+html.dark .so-session-bar-mobile {
+  background: rgba(15, 23, 42, 0.78);
   border-top-color: #1e293b;
+}
+
+.so-desktop-identity {
+  display: none;
+}
+
+@media (min-width: 768px) {
+  .so-session-bar-mobile {
+    display: none;
+  }
+  .so-desktop-identity {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 14px;
+  }
 }
 
 .so-session-info {
@@ -197,11 +246,6 @@ html.dark .so-session-bar {
   padding: 4px 8px;
   border-radius: 8px;
   cursor: pointer;
-  transition: background-color 0.15s ease;
-}
-
-.so-session-change-btn:hover {
-  background: #eef2ff;
 }
 
 [data-theme="dark"] .so-session-change-btn,
@@ -209,21 +253,19 @@ html.dark .so-session-change-btn {
   color: #818cf8;
 }
 
-[data-theme="dark"] .so-session-change-btn:hover,
-html.dark .so-session-change-btn:hover {
-  background: rgba(49, 46, 129, 0.5);
-}
-
-/* Main Content */
+/* Main Content — Fluid on Mobile, Comfortable 960px on Desktop */
 .so-main {
   flex: 1;
-  padding: 16px 16px 48px;
+  width: 100%;
+  max-width: 960px;
+  margin: 0 auto;
+  padding: 14px 14px 56px;
   display: flex;
   flex-direction: column;
-  gap: 16px;
+  gap: 14px;
 }
 
-/* Horizontal Scrollable Sheet Pills */
+/* Sheet Pills: Horizontal Scroll on Mobile, Clean Wrap on Desktop */
 .so-pills-header {
   display: flex;
   align-items: center;
@@ -245,13 +287,21 @@ html.dark .so-pills-title {
   color: #94a3b8;
 }
 
+.so-pills-hint {
+  font-size: 11px;
+  color: #94a3b8;
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+}
+
 .so-pills-track {
   display: flex;
   align-items: center;
   gap: 8px;
   overflow-x: auto;
-  padding: 2px 16px 4px;
-  margin: 0 -16px;
+  padding: 2px 14px 4px;
+  margin: 0 -14px;
   -ms-overflow-style: none;
   scrollbar-width: none;
   -webkit-overflow-scrolling: touch;
@@ -259,6 +309,18 @@ html.dark .so-pills-title {
 
 .so-pills-track::-webkit-scrollbar {
   display: none;
+}
+
+@media (min-width: 768px) {
+  .so-pills-hint {
+    display: none;
+  }
+  .so-pills-track {
+    flex-wrap: wrap;
+    overflow-x: visible;
+    padding: 0;
+    margin: 0;
+  }
 }
 
 .so-pill {
@@ -277,8 +339,8 @@ html.dark .so-pills-title {
 
 [data-theme="dark"] .so-pill,
 html.dark .so-pill {
-  border-color: #334155;
-  background: #1e293b;
+  border-color: #26354f;
+  background: #131b2e;
   color: #cbd5e1;
 }
 
@@ -290,10 +352,10 @@ html.dark .so-pill {
   box-shadow: 0 2px 8px rgba(79, 70, 229, 0.3);
 }
 
-/* Main Input Card */
+/* Cards */
 .so-card {
   background: #ffffff;
-  border: 1px solid rgba(226, 232, 240, 0.95);
+  border: 1px solid #e2e8f0;
   border-radius: 16px;
   box-shadow: 0 1px 3px rgba(15, 23, 42, 0.05);
   overflow: hidden;
@@ -301,18 +363,18 @@ html.dark .so-pill {
 
 [data-theme="dark"] .so-card,
 html.dark .so-card {
-  background: rgba(30, 41, 59, 0.92);
-  border-color: rgba(51, 65, 85, 0.85);
+  background: #131b2e;
+  border-color: #26354f;
 }
 
 .so-card-header {
-  padding: 16px 16px 12px;
+  padding: 14px 16px 12px;
   border-bottom: 1px solid #f1f5f9;
 }
 
 [data-theme="dark"] .so-card-header,
 html.dark .so-card-header {
-  border-bottom-color: rgba(51, 65, 85, 0.6);
+  border-bottom-color: #1e293b;
 }
 
 .so-card-body {
@@ -320,6 +382,20 @@ html.dark .so-card-header {
   display: flex;
   flex-direction: column;
   gap: 14px;
+}
+
+/* Desktop 2-col layout for Qty + Lot/Notes when not in roll mode */
+.so-fields-row {
+  display: grid;
+  grid-template-columns: 1fr;
+  gap: 12px;
+}
+
+@media (min-width: 768px) {
+  .so-fields-row.so-fields-2col {
+    grid-template-columns: 1fr 1fr;
+    align-items: start;
+  }
 }
 
 /* Segmented Control */
@@ -334,14 +410,14 @@ html.dark .so-card-header {
 
 [data-theme="dark"] .so-segment,
 html.dark .so-segment {
-  background: rgba(15, 23, 42, 0.72);
+  background: #0b1120;
 }
 
 .so-segment-btn {
   padding: 8px 12px;
   border-radius: 8px;
   border: none;
-  font-size: 12px;
+  font-size: 12.5px;
   font-weight: 600;
   cursor: pointer;
   background: transparent;
@@ -362,40 +438,42 @@ html.dark .so-segment-btn {
 
 [data-theme="dark"] .so-segment-btn.active,
 html.dark .so-segment-btn.active {
-  background: #1e293b;
+  background: #1e2942;
   color: #818cf8;
 }
 
-/* Unified Search + Product List Container */
+/* Unified Search + Product List with DISTINCT Background Colors */
 .so-search-box {
-  border-radius: 16px;
+  border-radius: 14px;
   border: 2px solid #6366f1;
   overflow: hidden;
   background: #ffffff;
-  box-shadow: 0 6px 18px -6px rgba(99, 102, 241, 0.22);
+  box-shadow: 0 6px 18px -6px rgba(99, 102, 241, 0.2);
 }
 
 [data-theme="dark"] .so-search-box,
 html.dark .so-search-box {
-  background: #0f172a;
+  background: #0b1120;
+  border-color: #6366f1;
   box-shadow: 0 6px 18px -6px rgba(30, 27, 75, 0.55);
 }
 
+/* Search Input Bar: Crisp White (Light) / Deep Slate (Dark) */
 .so-search-input-wrap {
   position: relative;
-  border-bottom: 1px solid #c7d2fe;
+  border-bottom: 1.5px solid #c7d2fe;
   background: #ffffff;
 }
 
 [data-theme="dark"] .so-search-input-wrap,
 html.dark .so-search-input-wrap {
-  border-bottom-color: rgba(55, 48, 163, 0.75);
-  background: #0f172a;
+  border-bottom-color: #3730a3;
+  background: #0b1120;
 }
 
 .so-search-input {
   width: 100%;
-  height: 48px;
+  height: 46px;
   padding: 0 38px 0 40px;
   border: none;
   background: transparent;
@@ -409,15 +487,16 @@ html.dark .so-search-input {
   color: #ffffff;
 }
 
+/* Product Search Results List: Distinct Soft Indigo-Blue Tint */
 .so-product-list {
-  max-height: 256px;
+  max-height: 245px;
   overflow-y: auto;
-  background: rgba(238, 242, 255, 0.72);
+  background: #e9efff;
 }
 
 [data-theme="dark"] .so-product-list,
 html.dark .so-product-list {
-  background: rgba(30, 27, 75, 0.38);
+  background: #17213a;
 }
 
 .so-product-row {
@@ -425,7 +504,7 @@ html.dark .so-product-list {
   text-align: left;
   padding: 11px 14px;
   border: none;
-  border-bottom: 1px solid rgba(224, 231, 255, 0.9);
+  border-bottom: 1px solid #d5e0ff;
   background: transparent;
   cursor: pointer;
   display: flex;
@@ -435,18 +514,27 @@ html.dark .so-product-list {
   transition: background-color 0.12s ease;
 }
 
+.so-product-row:nth-child(even) {
+  background: rgba(255, 255, 255, 0.42);
+}
+
 .so-product-row:hover {
-  background: rgba(224, 231, 255, 0.65);
+  background: #dbe6ff;
 }
 
 [data-theme="dark"] .so-product-row,
 html.dark .so-product-row {
-  border-bottom-color: rgba(49, 46, 129, 0.55);
+  border-bottom-color: #253458;
+}
+
+[data-theme="dark"] .so-product-row:nth-child(even),
+html.dark .so-product-row:nth-child(even) {
+  background: rgba(255, 255, 255, 0.03);
 }
 
 [data-theme="dark"] .so-product-row:hover,
 html.dark .so-product-row:hover {
-  background: rgba(49, 46, 129, 0.45);
+  background: #23335a;
 }
 
 .so-product-row:last-child {
@@ -456,14 +544,15 @@ html.dark .so-product-row:hover {
 /* Selected Product Card */
 .so-selected-card {
   border-radius: 12px;
-  border: 2px solid rgba(99, 102, 241, 0.85);
-  background: rgba(238, 242, 255, 0.55);
-  padding: 12px;
+  border: 2px solid #6366f1;
+  background: #eef2ff;
+  padding: 12px 14px;
 }
 
 [data-theme="dark"] .so-selected-card,
 html.dark .so-selected-card {
-  background: rgba(30, 27, 75, 0.35);
+  background: rgba(49, 46, 129, 0.32);
+  border-color: #818cf8;
 }
 
 /* Qty Stepper & Inputs */
@@ -472,7 +561,7 @@ html.dark .so-selected-card {
   height: 48px;
   flex-shrink: 0;
   border-radius: 12px;
-  border: 1px solid #e2e8f0;
+  border: 1px solid #cbd5e1;
   background: #f8fafc;
   color: #334155;
   display: flex;
@@ -483,7 +572,9 @@ html.dark .so-selected-card {
 }
 
 .so-stepper-btn:hover {
-  background: #f1f5f9;
+  background: #eef2ff;
+  border-color: #818cf8;
+  color: #4f46e5;
 }
 
 .so-stepper-btn:active {
@@ -492,23 +583,24 @@ html.dark .so-selected-card {
 
 [data-theme="dark"] .so-stepper-btn,
 html.dark .so-stepper-btn {
-  border-color: #334155;
-  background: #0f172a;
+  border-color: #3b4e6e;
+  background: #0b1120;
   color: #e2e8f0;
 }
 
 [data-theme="dark"] .so-stepper-btn:hover,
 html.dark .so-stepper-btn:hover {
-  background: #1e293b;
+  background: #1e2942;
+  color: #818cf8;
 }
 
 .so-field-input {
   width: 100%;
   height: 44px;
   padding: 0 14px;
-  border-radius: 12px;
-  border: 1px solid #e2e8f0;
-  background: #f8fafc;
+  border-radius: 11px;
+  border: 1px solid #cbd5e1;
+  background: #ffffff;
   font-size: 16px;
   color: #0f172a;
   outline: none;
@@ -522,8 +614,8 @@ html.dark .so-stepper-btn:hover {
 
 [data-theme="dark"] .so-field-input,
 html.dark .so-field-input {
-  border-color: #334155;
-  background: rgba(15, 23, 42, 0.72);
+  border-color: #3b4e6e;
+  background: #0b1120;
   color: #ffffff;
 }
 
@@ -562,15 +654,15 @@ html.dark .so-field-input {
 .so-history-card {
   background: #ffffff;
   border: 1px solid #e2e8f0;
-  border-radius: 16px;
-  padding: 14px;
+  border-radius: 14px;
+  padding: 13px 14px;
   box-shadow: 0 1px 2px rgba(15, 23, 42, 0.04);
 }
 
 [data-theme="dark"] .so-history-card,
 html.dark .so-history-card {
-  background: rgba(30, 41, 59, 0.92);
-  border-color: rgba(51, 65, 85, 0.85);
+  background: #131b2e;
+  border-color: #26354f;
 }
 
 .so-clamp-2 {
@@ -580,7 +672,7 @@ html.dark .so-history-card {
   overflow: hidden;
 }
 
-/* Modals & Toasts */
+/* Modals & Floating Toast */
 @keyframes soSlideUpFade {
   from {
     opacity: 0;
@@ -637,7 +729,7 @@ html.dark .so-history-card {
 [data-theme="dark"] .so-modal-sheet,
 html.dark .so-modal-sheet {
   background: #0f172a;
-  border-color: #1e293b;
+  border-color: #26354f;
 }
 
 .so-toast-wrap {
@@ -645,9 +737,9 @@ html.dark .so-modal-sheet {
   bottom: 20px;
   left: 50%;
   transform: translateX(-50%);
-  z-index: 70;
-  width: calc(100% - 32px);
-  max-width: 400px;
+  z-index: 80;
+  width: calc(100% - 28px);
+  max-width: 460px;
   pointer-events: none;
   display: flex;
   justify-content: center;
