@@ -1989,11 +1989,11 @@ export default function StockOpnameInputPage() {
           >
             <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
               <div>
-                <h3 style={{ margin: 0, fontSize: '16px', fontWeight: 700, color: 'var(--text-primary)' }}>
+                <h3 style={{ margin: 0, fontSize: '16px', fontWeight: 700, color: 'var(--so-text)' }}>
                   Pengaturan Sesi Input
                 </h3>
-                <p style={{ margin: '2px 0 0', fontSize: '12px', color: 'var(--text-muted)' }}>
-                  Ubah nama petugas atau lokasi gudang aktif
+                <p style={{ margin: '2px 0 0', fontSize: '12px', color: 'var(--so-text-muted)' }}>
+                  Pilih nama petugas & lokasi gudang aktif
                 </p>
               </div>
               {counterName.trim() && (
@@ -2006,7 +2006,7 @@ export default function StockOpnameInputPage() {
                     borderRadius: '8px',
                     border: 'none',
                     background: 'transparent',
-                    color: 'var(--text-muted)',
+                    color: 'var(--so-text-muted)',
                     display: 'flex',
                     alignItems: 'center',
                     justifyContent: 'center',
@@ -2020,26 +2020,39 @@ export default function StockOpnameInputPage() {
 
             <div style={{ display: 'flex', flexDirection: 'column', gap: '12px' }}>
               <div>
-                <label style={{ display: 'block', fontSize: '12px', fontWeight: 600, color: 'var(--so-text-2)', marginBottom: '6px' }}>
-                  Pilih Petugas / Team
-                </label>
-                <select
-                  value={draftName}
-                  onChange={(e) => setDraftName(e.target.value)}
-                  className="so-field-input"
-                  style={{ fontWeight: draftName ? 700 : 500 }}
-                >
-                  <option value="">-- Pilih Petugas / Team --</option>
-                  {SO_COUNTERS.map((name) => (
-                    <option key={name} value={name}>
-                      {name}
-                    </option>
-                  ))}
-                </select>
+                <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: '6px' }}>
+                  <label style={{ fontSize: '12px', fontWeight: 600, color: 'var(--so-text-2)' }}>
+                    Pilih Petugas / Team
+                  </label>
+                  {draftName && (
+                    <span style={{ fontSize: '11px', fontWeight: 700, color: 'var(--so-green)' }}>
+                      Terpilih: {draftName.split(' - ')[0]}
+                    </span>
+                  )}
+                </div>
+                <div className="so-counter-grid">
+                  {SO_COUNTERS.map((fullName) => {
+                    const active = draftName === fullName;
+                    const parts = fullName.split(' - ');
+                    const person = parts[0] || fullName;
+                    const team = parts.slice(1).join(' - ');
+                    return (
+                      <button
+                        key={fullName}
+                        type="button"
+                        onClick={() => setDraftName(fullName)}
+                        className={`so-counter-btn ${active ? 'active' : ''}`}
+                      >
+                        <span className="so-counter-btn-name">{person}</span>
+                        {team && <span className="so-counter-btn-team">{team}</span>}
+                      </button>
+                    );
+                  })}
+                </div>
               </div>
 
               <div>
-                <label style={{ display: 'block', fontSize: '12px', fontWeight: 600, color: 'var(--text-secondary)', marginBottom: '6px' }}>
+                <label style={{ display: 'block', fontSize: '12px', fontWeight: 600, color: 'var(--so-text-2)', marginBottom: '6px' }}>
                   Pilih Gudang
                 </label>
                 <div style={{ display: 'grid', gridTemplateColumns: 'repeat(3, 1fr)', gap: '8px' }}>
