@@ -29,6 +29,7 @@ import ThemeToggle from '@/components/ThemeToggle';
 import {
   DEFAULT_SO_LOT,
   QUICK_SO_LOTS,
+  SO_COUNTERS,
   SO_WAREHOUSES,
   SO_WAREHOUSE_BY_CODE,
   SO_SHEETS,
@@ -263,14 +264,15 @@ export default function StockOpnameInputPage() {
       setIsOnline(typeof navigator !== 'undefined' ? navigator.onLine !== false : true);
       setOfflineQueue(readOfflineQueue());
 
-      const savedName = localStorage.getItem('kss_so_counter_name') || '';
+      const rawSavedName = localStorage.getItem('kss_so_counter_name') || '';
+      const savedName = SO_COUNTERS.includes(rawSavedName) ? rawSavedName : '';
       const savedWh = localStorage.getItem('kss_so_warehouse') || 'WHGB';
       if (savedName) setCounterName(savedName);
       if (['WHGB', 'WHSX', 'WHRDM'].includes(savedWh)) {
         setWarehouseCode(savedWh);
       }
-      // Open session modal automatically on mobile only if name is empty
-      if (!savedName.trim() && typeof window !== 'undefined' && window.innerWidth < 768) {
+      // Open session modal automatically on mobile only if no official counter selected yet
+      if (!savedName && typeof window !== 'undefined' && window.innerWidth < 768) {
         setDraftName('');
         setDraftWarehouse(['WHGB', 'WHSX', 'WHRDM'].includes(savedWh) ? savedWh : 'WHGB');
         setSessionModalOpen(true);
@@ -948,7 +950,7 @@ export default function StockOpnameInputPage() {
                   }}
                 >
                   <User size={14} style={{ color: 'var(--so-text-muted)', flexShrink: 0 }} />
-                  <span>{counterName.trim() || 'Isi Nama Petugas'}</span>
+                  <span>{counterName.trim() || 'Pilih Petugas / Team'}</span>
                 </span>
                 <span style={{ color: 'var(--so-border-strong)' }}>•</span>
                 <span
@@ -984,16 +986,22 @@ export default function StockOpnameInputPage() {
                 <User size={13} />
                 <span>Nama Petugas Penginput</span>
               </label>
-              <input
-                type="text"
+              <select
                 value={counterName}
                 onChange={(e) => handleCounterInlineChange(e.target.value)}
-                placeholder="Ketik nama Anda (misal: Budi / Caca)..."
                 className="so-field-input"
                 style={{
-                  borderColor: counterName.trim() ? undefined : 'var(--status-rose)'
+                  fontWeight: counterName ? 700 : 500,
+                  borderColor: counterName.trim() ? undefined : 'var(--so-red)'
                 }}
-              />
+              >
+                <option value="">-- Pilih Petugas / Team --</option>
+                {SO_COUNTERS.map((name) => (
+                  <option key={name} value={name}>
+                    {name}
+                  </option>
+                ))}
+              </select>
             </div>
 
             <div>
@@ -2012,17 +2020,22 @@ export default function StockOpnameInputPage() {
 
             <div style={{ display: 'flex', flexDirection: 'column', gap: '12px' }}>
               <div>
-                <label style={{ display: 'block', fontSize: '12px', fontWeight: 600, color: 'var(--text-secondary)', marginBottom: '6px' }}>
-                  Nama Petugas Penginput
+                <label style={{ display: 'block', fontSize: '12px', fontWeight: 600, color: 'var(--so-text-2)', marginBottom: '6px' }}>
+                  Pilih Petugas / Team
                 </label>
-                <input
-                  type="text"
-                  autoFocus
+                <select
                   value={draftName}
                   onChange={(e) => setDraftName(e.target.value)}
-                  placeholder="Masukkan nama petugas (misal: Caca / Budi)..."
                   className="so-field-input"
-                />
+                  style={{ fontWeight: draftName ? 700 : 500 }}
+                >
+                  <option value="">-- Pilih Petugas / Team --</option>
+                  {SO_COUNTERS.map((name) => (
+                    <option key={name} value={name}>
+                      {name}
+                    </option>
+                  ))}
+                </select>
               </div>
 
               <div>

@@ -1,6 +1,21 @@
 export const DEFAULT_SO_LOT = 'SO-2026';
 export const QUICK_SO_LOTS = ['SO-2026', '1'];
 
+export const SO_COUNTERS = [
+  'LEVI - TEAM 1',
+  'REVIANA - TEAM 1',
+  'SUCI - TEAM 2',
+  'DINDA - TEAM 2',
+  'SHANIRA - TEAM 3',
+  'HINDA - TEAM 3',
+  'LIAH - TEAM 4',
+  'YUNIA - TEAM 5',
+  'DINI - TEAM KAIN',
+  'SITI - TEAM KAIN / GREIGE',
+  'JUNI - TEAM GREIGE',
+  'KIP - TEAM GREIGE'
+];
+
 export const SO_INVENTORY_ACCOUNTS = {
   bahan_baku: { id: 4191, code: '1171', name: '1171 Persediaan Bahan Baku' },
   barang_jadi: { id: 4195, code: '1175', name: '1175 Persediaan Barang Jadi' }
