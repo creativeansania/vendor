@@ -69,10 +69,12 @@ html.dark .so-viewport {
 
 .so-shell {
   width: 100%;
+  max-width: 100%;
   min-height: 100vh;
   margin: 0 auto;
   display: flex;
   flex-direction: column;
+  overflow-x: clip;
 }
 
 /* Sticky Header */
@@ -101,8 +103,10 @@ html.dark .so-viewport {
 .so-brand {
   display: flex;
   align-items: center;
-  gap: 10px;
+  gap: 8px;
+  flex: 1 1 0%;
   min-width: 0;
+  overflow: hidden;
 }
 
 .so-brand-icon {
@@ -209,9 +213,15 @@ html.dark .so-viewport {
   transform: scale(0.98);
 }
 
-@media (max-width: 400px) {
+@media (max-width: 520px) {
   .so-hide-xs {
     display: none;
+  }
+  .so-sync-btn {
+    padding: 0 9px;
+  }
+  .so-rekap-btn {
+    padding: 0 10px;
   }
 }
 
@@ -244,8 +254,10 @@ html.dark .so-viewport {
 .so-session-info {
   display: flex;
   align-items: center;
-  gap: 8px;
+  gap: 6px;
+  flex: 1 1 0%;
   min-width: 0;
+  overflow: hidden;
   font-size: 12px;
 }
 
@@ -271,6 +283,14 @@ html.dark .so-viewport {
   display: flex;
   flex-direction: column;
   gap: 14px;
+  min-width: 0;
+  overflow-x: clip;
+}
+
+.so-main > * {
+  min-width: 0;
+  max-width: 100%;
+  width: 100%;
 }
 
 /* Sheet Pills: Horizontal Scroll on Mobile, Clean Wrap on Desktop */
@@ -302,9 +322,11 @@ html.dark .so-viewport {
   display: flex;
   align-items: center;
   gap: 7px;
+  width: 100%;
+  max-width: 100%;
   overflow-x: auto;
-  padding: 2px 14px 4px;
-  margin: 0 -14px;
+  padding: 2px 0 6px;
+  margin: 0;
   -ms-overflow-style: none;
   scrollbar-width: none;
   -webkit-overflow-scrolling: touch;

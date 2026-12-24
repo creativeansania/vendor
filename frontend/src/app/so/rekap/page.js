@@ -679,16 +679,18 @@ export default function StockOpnameRecapPage() {
         </div>
       </header>
 
-      <main style={{ maxWidth: '1240px', margin: '0 auto', padding: '16px', display: 'flex', flexDirection: 'column', gap: '14px' }}>
+      <main style={{ width: '100%', maxWidth: '1240px', margin: '0 auto', padding: '14px', display: 'flex', flexDirection: 'column', gap: '14px', minWidth: 0, overflowX: 'clip' }}>
         {/* 2-TAB SWITCHER: 1. REKAPAN TOTAL | 2. REKAPAN SUDAH ACC ACCOUNTING */}
         <section
           style={{
+            width: '100%',
+            minWidth: 0,
             background: 'var(--so-surface)',
             border: '1px solid var(--so-border)',
             borderRadius: '12px',
             padding: '6px',
             display: 'grid',
-            gridTemplateColumns: 'repeat(auto-fit, minmax(230px, 1fr))',
+            gridTemplateColumns: 'repeat(auto-fit, minmax(220px, 1fr))',
             gap: '6px'
           }}
         >
@@ -1303,6 +1305,9 @@ export default function StockOpnameRecapPage() {
         {/* Tabel Rekap + Status Accounting + Checkbox */}
         <section
           style={{
+            width: '100%',
+            minWidth: 0,
+            maxWidth: '100%',
             background: 'var(--so-surface)',
             border: '1px solid var(--so-border)',
             borderRadius: '12px',
