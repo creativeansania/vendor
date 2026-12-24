@@ -207,6 +207,8 @@ export default function StockOpnameInputPage() {
   const [flushingQueue, setFlushingQueue] = useState(false);
   const [usingOfflineCatalog, setUsingOfflineCatalog] = useState(false);
   const flushingRef = useRef(false);
+  const submittingRef = useRef(false);
+  const inFlightClientIdsRef = useRef(new Set());
 
   // Floating toast notification
   const [toast, setToast] = useState(null);
@@ -470,7 +472,7 @@ export default function StockOpnameInputPage() {
       const qs = new URLSearchParams({
         sheet: activeSheet,
         warehouse: warehouseCode,
-        limit: '500'
+        limit: '2000'
       });
       if (onlyMine && counterName.trim()) {
         qs.set('counter', counterName.trim());
@@ -515,8 +517,13 @@ export default function StockOpnameInputPage() {
 
       try {
         for (const item of currentQueue) {
+          // NEVER resend an item that handleSubmit() is currently posting in-flight!
+          if (inFlightClientIdsRef.current.has(item.client_id)) {
+            continue;
+          }
+          inFlightClientIdsRef.current.add(item.client_id);
           const controller = new AbortController();
-          const timer = setTimeout(() => controller.abort(), 10000);
+          const timer = setTimeout(() => controller.abort(), 12000);
           try {
             const res = await fetch('/api/stock-opname/entries', {
               method: 'POST',
@@ -543,6 +550,8 @@ export default function StockOpnameInputPage() {
           } catch {
             clearTimeout(timer);
             break; // Network error or timeout — stop flushing and keep remaining safely in queue
+          } finally {
+            inFlightClientIdsRef.current.delete(item.client_id);
           }
         }
       } finally {
@@ -620,6 +629,7 @@ export default function StockOpnameInputPage() {
 
   const handleSubmit = async (e) => {
     e.preventDefault();
+    if (submittingRef.current) return;
 
     if (!counterName.trim()) {
       openSessionModal();
@@ -650,7 +660,11 @@ export default function StockOpnameInputPage() {
 
     const finalRolls = parsed.rolls.length > 1 || isRollMode ? parsed.rolls : [];
     const rollSummaryText =
-      parsed.rolls.length > 1 ? `${parsed.rolls.length} roll: ${parsed.rolls.join(', ')}` : '';
+      finalRolls.length > 1
+        ? `${finalRolls.length} roll: ${finalRolls.join(', ')}`
+        : finalRolls.length === 1
+          ? `1 roll: ${finalRolls[0]}`
+          : '';
     const trimmedNote = areaNote.trim();
     const combinedAreaNote = rollSummaryText
       ? trimmedNote
@@ -660,7 +674,7 @@ export default function StockOpnameInputPage() {
 
     const effectiveLotName = lotName.trim() || (isLotTrackedProduct ? DEFAULT_SO_LOT : '');
     const clientId = generateClientId();
-    const rollLabel = parsed.rolls.length > 1 ? ` (${parsed.rolls.length} roll)` : '';
+    const rollLabel = finalRolls.length >= 1 ? ` (${finalRolls.length} roll)` : '';
 
     const payload = {
       client_id: clientId,
@@ -678,7 +692,10 @@ export default function StockOpnameInputPage() {
       area_note: combinedAreaNote
     };
 
-    // 1. Immediately reset form & enqueue locally so counter is NEVER blocked in a concrete warehouse!
+    // 1. Mark clientId in-flight FIRST so flushOfflineQueue NEVER sends a parallel duplicate!
+    submittingRef.current = true;
+    inFlightClientIdsRef.current.add(clientId);
+
     const queueItem = {
       client_id: clientId,
       created_at: new Date().toISOString(),
@@ -692,8 +709,10 @@ export default function StockOpnameInputPage() {
     setLotName('');
     if (useManual) setManualName('');
 
-    // If explicitly offline, inform immediately and return
+    // If explicitly offline, inform immediately and release locks
     if (typeof navigator !== 'undefined' && navigator.onLine === false) {
+      inFlightClientIdsRef.current.delete(clientId);
+      submittingRef.current = false;
       showToast(
         `Disimpan di antrian HP (offline): ${formatNum(payload.qty)} ${payload.uom}${rollLabel} — otomatis terkirim saat ada sinyal.`,
         'warning'
@@ -701,10 +720,10 @@ export default function StockOpnameInputPage() {
       return;
     }
 
-    // 2. Online: try immediate upload with 10s timeout (fallback seamlessly to offline queue if slow/dropped!)
+    // 2. Online: try immediate upload with 12s timeout (fallback seamlessly to offline queue if slow/dropped!)
     setSubmitting(true);
     const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), 10000);
+    const timer = setTimeout(() => controller.abort(), 12000);
     try {
       const res = await fetch('/api/stock-opname/entries', {
         method: 'POST',
@@ -755,16 +774,36 @@ export default function StockOpnameInputPage() {
         showToast(err.message, 'error');
       }
     } finally {
+      inFlightClientIdsRef.current.delete(clientId);
+      submittingRef.current = false;
       setSubmitting(false);
     }
   };
 
-  const handleSaveEdit = async (id) => {
+  const handleSaveEdit = async (entry) => {
     try {
+      const id = entry.id;
+      const isFabricEntry =
+        entry.sheet === 'KAIN' ||
+        entry.sheet === 'GREIGE' ||
+        Number(entry.roll_count || 0) > 0 ||
+        ['yard', 'meter', 'roll', 'm', 'yd'].includes(String(entry.uom || '').toLowerCase());
+
+      let nextQty = Number(editQty);
+      let nextRolls;
+      if (isFabricEntry || String(editQty).includes(',')) {
+        const parsed = parseMultiRollQty(editQty);
+        if (!parsed.valid) {
+          throw new Error('Format angka/roll tidak valid. Pisah roll pakai (,) dan desimal pakai (.).');
+        }
+        nextQty = parsed.total;
+        nextRolls = parsed.rolls;
+      }
+
       const res = await fetch('/api/stock-opname/entries', {
         method: 'PATCH',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ id, qty: Number(editQty), area_note: editNote })
+        body: JSON.stringify({ id, qty: nextQty, rolls: nextRolls, area_note: editNote })
       });
       const json = await res.json();
       if (!res.ok || !json.success) throw new Error(json.message);
@@ -846,6 +885,7 @@ export default function StockOpnameInputPage() {
   }, [activeSheet, warehouseCode, onlyMine, historySearch]);
 
   const totalQtySheet = filteredEntries.reduce((sum, e) => sum + Number(e.qty || 0), 0);
+  const totalRollsSheet = filteredEntries.reduce((sum, e) => sum + Number(e.roll_count || 0), 0);
   const selectedGrade = selectedProduct ? extractGradeBadge(selectedProduct.display_name) : '';
 
   return (
@@ -1605,7 +1645,8 @@ export default function StockOpnameInputPage() {
                   border: '1px solid var(--so-border-strong)'
                 }}
               >
-                {filteredEntries.length} baris • Total: {formatNum(totalQtySheet)}
+                {filteredEntries.length} baris
+                {totalRollsSheet > 0 ? ` • ${formatNum(totalRollsSheet)} roll` : ''} • Total: {formatNum(totalQtySheet)}
               </span>
             </div>
 
@@ -1715,7 +1756,7 @@ export default function StockOpnameInputPage() {
                                   MANUAL
                                 </span>
                               )}
-                              {e.roll_count > 1 && (
+                              {e.roll_count >= 1 && (
                                 <span style={{ fontSize: '10px', fontWeight: 700, padding: '1px 6px', borderRadius: '999px', background: 'var(--so-surface-subtle)', color: 'var(--so-text-2)', border: '1px solid var(--so-border-strong)' }}>
                                   {e.roll_count} roll
                                 </span>
@@ -1819,11 +1860,12 @@ export default function StockOpnameInputPage() {
                         ) : isEditing ? (
                           <div style={{ display: 'flex', alignItems: 'center', gap: '6px', marginTop: '10px', paddingTop: '10px', borderTop: '1px solid var(--border-subtle)', flexWrap: 'wrap' }}>
                             <input
-                              type="number"
+                              type={e.roll_count > 0 || e.sheet === 'KAIN' || e.sheet === 'GREIGE' ? 'text' : 'number'}
                               step="any"
                               value={editQty}
                               onChange={(ev) => setEditQty(ev.target.value)}
-                              style={{ width: '88px', padding: '6px 8px', borderRadius: '8px', border: '1px solid var(--status-indigo)', background: 'var(--bg-input)', color: 'var(--text-primary)', fontSize: '13px', fontWeight: 700 }}
+                              placeholder={e.roll_count > 0 ? '80.5, 75, 82' : 'Qty'}
+                              style={{ width: e.roll_count > 0 ? '150px' : '88px', padding: '6px 8px', borderRadius: '8px', border: '1px solid var(--status-indigo)', background: 'var(--bg-input)', color: 'var(--text-primary)', fontSize: '13px', fontWeight: 700 }}
                             />
                             <input
                               type="text"
@@ -1834,7 +1876,7 @@ export default function StockOpnameInputPage() {
                             />
                             <button
                               type="button"
-                              onClick={() => handleSaveEdit(e.id)}
+                              onClick={() => handleSaveEdit(e)}
                               style={{ padding: '6px 10px', borderRadius: '8px', border: 'none', background: '#10b981', color: '#fff', cursor: 'pointer', display: 'inline-flex', alignItems: 'center', gap: '4px', fontSize: '12px', fontWeight: 600 }}
                             >
                               <Check size={14} />
@@ -1854,7 +1896,7 @@ export default function StockOpnameInputPage() {
                               type="button"
                               onClick={() => {
                                 setEditingId(e.id);
-                                setEditQty(String(e.qty));
+                                setEditQty(Array.isArray(e.rolls) && e.rolls.length > 0 ? e.rolls.join(', ') : String(e.qty));
                                 setEditNote(e.area_note || '');
                               }}
                               style={{

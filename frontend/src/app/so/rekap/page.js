@@ -207,12 +207,14 @@ export default function StockOpnameRecapPage() {
 
   const tabValuationSummary = useMemo(() => {
     let totalFisik = 0;
+    let totalRolls = 0;
     let bahanBakuNet = 0;
     let barangJadiNet = 0;
     let totalLoss = 0;
     let totalGain = 0;
     for (const r of baseTabRecaps) {
       totalFisik += Number(r.total_qty || 0);
+      totalRolls += Number(r.total_rolls || 0);
       const val = Number(r.diff_value || 0);
       if (r.inv_account_code === '1171') bahanBakuNet += val;
       else barangJadiNet += val;
@@ -222,6 +224,7 @@ export default function StockOpnameRecapPage() {
     return {
       count: baseTabRecaps.length,
       totalFisik: Math.round(totalFisik * 1000) / 1000,
+      totalRolls,
       bahanBakuNet: Math.round(bahanBakuNet),
       barangJadiNet: Math.round(barangJadiNet),
       totalLoss: Math.round(totalLoss),
@@ -513,6 +516,7 @@ export default function StockOpnameRecapPage() {
       'No. Lot / Roll',
       'Total Hitung Fisik',
       'Satuan',
+      'Total Roll',
       'On Hand Odoo',
       'Selisih (Fisik - Odoo)',
       'Cost (HPP)',
@@ -534,6 +538,7 @@ export default function StockOpnameRecapPage() {
       r.lot_name,
       r.total_qty,
       r.uom,
+      r.total_rolls || 0,
       r.odoo_on_hand ?? '',
       r.diff_qty ?? '',
       r.unit_cost ?? '',
@@ -790,7 +795,11 @@ export default function StockOpnameRecapPage() {
               {activeRecapTab === 'approved' ? 'SKU Sudah ACC' : 'Total SKU Terhitung'}
             </div>
             <div style={{ fontSize: '1.05rem', fontWeight: 800, color: 'var(--so-text)', marginTop: '2px' }}>
-              {formatNum(tabValuationSummary.count)} <span style={{ fontSize: '0.72rem', fontWeight: 600, color: 'var(--so-text-muted)' }}>({formatNum(tabValuationSummary.totalFisik)} qty)</span>
+              {formatNum(tabValuationSummary.count)}{' '}
+              <span style={{ fontSize: '0.72rem', fontWeight: 600, color: 'var(--so-text-muted)' }}>
+                ({formatNum(tabValuationSummary.totalFisik)} qty
+                {tabValuationSummary.totalRolls > 0 ? ` · ${formatNum(tabValuationSummary.totalRolls)} roll` : ''})
+              </span>
             </div>
           </div>
 
@@ -1422,7 +1431,10 @@ export default function StockOpnameRecapPage() {
                   const st = summaryBySheet[s.key];
                   return (
                     <option key={s.key} value={s.key}>
-                      {s.label}{st ? ` (${st.entries} input)` : ''}
+                      {s.label}
+                      {st
+                        ? ` (${st.entries} input${st.total_rolls > 0 ? ` · ${formatNum(st.total_rolls)} roll` : ''})`
+                        : ''}
                     </option>
                   );
                 })}
@@ -1508,6 +1520,7 @@ export default function StockOpnameRecapPage() {
                   <th style={{ padding: '10px 8px' }}>Produk - Variant</th>
                   <th style={{ padding: '10px 8px' }}>Lot</th>
                   <th style={{ padding: '10px 8px', textAlign: 'right' }}>Total Fisik</th>
+                  <th style={{ padding: '10px 8px', textAlign: 'right' }}>Roll</th>
                   <th style={{ padding: '10px 8px', textAlign: 'right' }}>On Hand Odoo</th>
                   <th style={{ padding: '10px 8px', textAlign: 'right' }}>Fisik - Odoo</th>
                   <th style={{ padding: '10px 8px', textAlign: 'right' }}>Nilai Selisih</th>
@@ -1524,13 +1537,13 @@ export default function StockOpnameRecapPage() {
               <tbody>
                 {loading ? (
                   <tr>
-                    <td colSpan={refSheetConnected ? 13 : 10} style={{ padding: '28px', textAlign: 'center', color: 'var(--so-text-muted)' }}>
+                    <td colSpan={refSheetConnected ? 14 : 11} style={{ padding: '28px', textAlign: 'center', color: 'var(--so-text-muted)' }}>
                       Memuat data rekap...
                     </td>
                   </tr>
                 ) : filteredRecaps.length === 0 ? (
                   <tr>
-                    <td colSpan={refSheetConnected ? 13 : 10} style={{ padding: '28px', textAlign: 'center', color: 'var(--so-text-muted)' }}>
+                    <td colSpan={refSheetConnected ? 14 : 11} style={{ padding: '28px', textAlign: 'center', color: 'var(--so-text-muted)' }}>
                       {activeRecapTab === 'approved' && approvedTotalCount === 0
                         ? 'Belum ada SKU yang di-ACC Accounting. Buka tab "1. Rekapan Total" untuk proses cek & ACC Accounting terlebih dahulu.'
                         : recaps.length === 0
@@ -1640,6 +1653,10 @@ export default function StockOpnameRecapPage() {
 
                         <td style={{ padding: '9px 8px', textAlign: 'right', fontWeight: 800, color: 'var(--so-text)', whiteSpace: 'nowrap', fontVariantNumeric: 'tabular-nums' }}>
                           {formatNum(r.total_qty)} {r.uom}
+                        </td>
+
+                        <td style={{ padding: '9px 8px', textAlign: 'right', fontWeight: 700, color: r.total_rolls > 0 ? 'var(--so-text)' : 'var(--so-text-muted)', whiteSpace: 'nowrap', fontVariantNumeric: 'tabular-nums' }}>
+                          {r.total_rolls > 0 ? `${formatNum(r.total_rolls)} roll` : '—'}
                         </td>
 
                         <td style={{ padding: '9px 8px', textAlign: 'right', color: 'var(--so-text-2)', whiteSpace: 'nowrap', fontVariantNumeric: 'tabular-nums' }}>

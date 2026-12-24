@@ -13,10 +13,33 @@ const SYSTEM_USER_ID = 0;
 const REF_SHEET_RAM_TTL_MS = 5 * 60 * 1000; // 5 minutes in RAM
 const REF_SHEET_DB_TTL_MS = 30 * 60 * 1000; // 30 minutes in Supabase (1 single row)
 let refSheetCache = { url: '', ts: 0, data: null };
+const inFlightCreateByClientId = new Map();
+
+function inferRollCount(d) {
+  if (!d) return 0;
+  const explicit = Number(d.roll_count || 0);
+  if (explicit > 0) return explicit;
+  if (Array.isArray(d.rolls) && d.rolls.length > 0) return d.rolls.length;
+  const noteMatch = String(d.area_note || '').match(/(\d+)\s*roll\b/i);
+  if (noteMatch) {
+    const parsed = Number(noteMatch[1]);
+    if (Number.isFinite(parsed) && parsed > 0) return parsed;
+  }
+  const sheetUpper = String(d.sheet || '').toUpperCase();
+  const uomLower = String(d.uom || '').toLowerCase();
+  if (
+    (sheetUpper === 'KAIN' || sheetUpper === 'GREIGE' || ['yard', 'meter', 'roll', 'm', 'yd'].includes(uomLower)) &&
+    Number(d.qty || 0) > 0
+  ) {
+    return 1;
+  }
+  return 0;
+}
 
 function normalizeEntryRow(row) {
   if (!row || !row.after_data) return null;
   const d = row.after_data;
+  const rolls = Array.isArray(d.rolls) ? d.rolls : [];
   return {
     id: row.id,
     client_id: d.client_id || null,
@@ -30,8 +53,8 @@ function normalizeEntryRow(row) {
     product_name: d.product_name || '',
     lot_name: d.lot_name || '',
     qty: Number(d.qty || 0),
-    rolls: Array.isArray(d.rolls) ? d.rolls : [],
-    roll_count: Number(d.roll_count || (Array.isArray(d.rolls) ? d.rolls.length : 0)),
+    rolls,
+    roll_count: inferRollCount(d),
     uom: d.uom || 'pcs',
     area_note: d.area_note || '',
     sheet_synced: Boolean(d.sheet_synced),
@@ -108,29 +131,54 @@ export async function saveSoConfig({
   return getSoConfig();
 }
 
-export async function listSoEntries({ sheet = '', warehouseCode = '', counterName = '', limit = 500 } = {}) {
-  let q = supabaseServer
-    .from('audit_logs')
-    .select('id, reason, after_data, created_at')
-    .eq('user_id', SYSTEM_USER_ID)
-    .eq('action', ENTRY_ACTION)
-    .order('id', { ascending: false })
-    .limit(limit);
+export async function listSoEntries({ sheet = '', warehouseCode = '', counterName = '', limit = 5000 } = {}) {
+  const maxRows = Math.max(1, Number(limit) || 5000);
+  const pageSize = 1000; // Supabase PostgREST caps each request at 1000 rows
+  const rawRows = [];
+  let from = 0;
 
-  if (sheet && warehouseCode) {
-    q = q.eq('reason', `${sheet}|${warehouseCode}`);
-  } else if (sheet) {
-    q = q.like('reason', `${sheet}|%`);
-  } else if (warehouseCode) {
-    q = q.like('reason', `%|${warehouseCode}`);
+  while (rawRows.length < maxRows) {
+    const batchSize = Math.min(pageSize, maxRows - rawRows.length);
+    let q = supabaseServer
+      .from('audit_logs')
+      .select('id, reason, after_data, created_at')
+      .eq('user_id', SYSTEM_USER_ID)
+      .eq('action', ENTRY_ACTION)
+      .order('id', { ascending: false })
+      .range(from, from + batchSize - 1);
+
+    if (sheet && warehouseCode) {
+      q = q.eq('reason', `${sheet}|${warehouseCode}`);
+    } else if (sheet) {
+      q = q.like('reason', `${sheet}|%`);
+    } else if (warehouseCode) {
+      q = q.like('reason', `%|${warehouseCode}`);
+    }
+
+    const { data, error } = await q;
+    if (error) {
+      throw new Error(`Gagal membaca data Stock Opname: ${error.message}`);
+    }
+
+    const chunk = data || [];
+    rawRows.push(...chunk);
+    if (chunk.length < batchSize) break;
+    from += batchSize;
   }
 
-  const { data, error } = await q;
-  if (error) {
-    throw new Error(`Gagal membaca data Stock Opname: ${error.message}`);
-  }
+  let list = rawRows.map(normalizeEntryRow).filter(Boolean);
 
-  let list = (data || []).map(normalizeEntryRow).filter(Boolean);
+  // Deduplicate by client_id on read as an extra safety net (keep earliest/lowest id)
+  const seenClientIds = new Map();
+  for (const item of [...list].reverse()) {
+    if (item.client_id) {
+      if (!seenClientIds.has(item.client_id)) {
+        seenClientIds.set(item.client_id, item.id);
+      }
+    }
+  }
+  list = list.filter((item) => !item.client_id || seenClientIds.get(item.client_id) === item.id);
+
   if (counterName) {
     const target = String(counterName).trim().toLowerCase();
     list = list.filter((e) => e.counter_name.toLowerCase() === target);
@@ -138,28 +186,48 @@ export async function listSoEntries({ sheet = '', warehouseCode = '', counterNam
   return list;
 }
 
-export async function createSoEntry({
-  client_id = '',
-  sheet,
-  warehouse_code,
-  counter_name,
-  is_manual = false,
-  odoo_product_id = null,
-  sku = '',
-  product_name,
-  lot_name = '',
-  qty,
-  rolls = [],
-  uom = 'pcs',
-  area_note = ''
-}) {
+export async function createSoEntry(params) {
+  const cleanClientId = String(params?.client_id || '').trim();
+  if (cleanClientId && inFlightCreateByClientId.has(cleanClientId)) {
+    return inFlightCreateByClientId.get(cleanClientId);
+  }
+
+  const run = createSoEntryInternal(params, cleanClientId);
+  if (cleanClientId) {
+    inFlightCreateByClientId.set(cleanClientId, run);
+  }
+  try {
+    return await run;
+  } finally {
+    if (cleanClientId) {
+      inFlightCreateByClientId.delete(cleanClientId);
+    }
+  }
+}
+
+async function createSoEntryInternal(
+  {
+    sheet,
+    warehouse_code,
+    counter_name,
+    is_manual = false,
+    odoo_product_id = null,
+    sku = '',
+    product_name,
+    lot_name = '',
+    qty,
+    rolls = [],
+    uom = 'pcs',
+    area_note = ''
+  },
+  cleanClientId
+) {
   const sheetDef = SO_SHEET_BY_KEY[sheet];
   if (!sheetDef) throw new Error(`Sheet "${sheet}" tidak valid.`);
 
   const wh = SO_WAREHOUSE_BY_CODE[warehouse_code];
   if (!wh) throw new Error(`Gudang "${warehouse_code}" tidak valid (pilih WHGB, WHSX, atau WHRDM).`);
 
-  const cleanClientId = String(client_id || '').trim();
   if (cleanClientId) {
     const { data: dupRows } = await supabaseServer
       .from('audit_logs')
@@ -168,6 +236,7 @@ export async function createSoEntry({
       .eq('action', ENTRY_ACTION)
       .eq('reason', `${sheetDef.key}|${wh.code}`)
       .filter('after_data->>client_id', 'eq', cleanClientId)
+      .order('id', { ascending: true })
       .limit(1);
     if (dupRows && dupRows.length > 0) {
       return normalizeEntryRow(dupRows[0]);
@@ -180,18 +249,29 @@ export async function createSoEntry({
   const cleanProduct = String(product_name || '').trim();
   if (!cleanProduct) throw new Error('Produk wajib dipilih atau ditulis manual.');
 
-  const cleanRolls = Array.isArray(rolls)
+  const rawCleanRolls = Array.isArray(rolls)
     ? rolls.map((v) => Math.round(Number(v) * 1000) / 1000).filter((n) => Number.isFinite(n) && n >= 0)
     : [];
 
   const numQty =
-    cleanRolls.length > 0
-      ? Math.round(cleanRolls.reduce((s, n) => s + n, 0) * 1000) / 1000
+    rawCleanRolls.length > 0
+      ? Math.round(rawCleanRolls.reduce((s, n) => s + n, 0) * 1000) / 1000
       : Number(qty);
 
   if (!Number.isFinite(numQty) || numQty < 0) {
     throw new Error('Qty harus berupa angka valid (>= 0).');
   }
+
+  const isFabricUnit =
+    sheetDef.key === 'KAIN' ||
+    sheetDef.key === 'GREIGE' ||
+    ['yard', 'meter', 'roll', 'm', 'yd'].includes(String(uom || sheetDef.defaultUom || '').toLowerCase());
+  const cleanRolls =
+    rawCleanRolls.length > 0
+      ? rawCleanRolls
+      : isFabricUnit && numQty > 0
+        ? [Math.round(numQty * 1000) / 1000]
+        : [];
 
   const nowIso = new Date().toISOString();
   const payload = {
@@ -229,6 +309,33 @@ export async function createSoEntry({
 
   if (error) throw new Error(`Gagal menyimpan input Stock Opname: ${error.message}`);
 
+  // Cross-instance race guard: if 2 serverless instances inserted the same client_id at the exact same ms,
+  // only the lowest id wins and pushes to Google Sheets; the losing duplicate self-deletes immediately!
+  if (cleanClientId) {
+    const { data: sameClientRows } = await supabaseServer
+      .from('audit_logs')
+      .select('id, reason, after_data, created_at')
+      .eq('user_id', SYSTEM_USER_ID)
+      .eq('action', ENTRY_ACTION)
+      .eq('reason', `${sheetDef.key}|${wh.code}`)
+      .filter('after_data->>client_id', 'eq', cleanClientId)
+      .order('id', { ascending: true })
+      .limit(10);
+
+    if (sameClientRows && sameClientRows.length > 1) {
+      const winner = sameClientRows[0];
+      if (winner.id !== inserted.id) {
+        await supabaseServer
+          .from('audit_logs')
+          .delete()
+          .eq('id', inserted.id)
+          .eq('user_id', SYSTEM_USER_ID)
+          .eq('action', ENTRY_ACTION);
+        return normalizeEntryRow(winner);
+      }
+    }
+  }
+
   const entry = normalizeEntryRow(inserted);
 
   // Best-effort live append to Google Spreadsheet webhook if configured
@@ -251,7 +358,7 @@ export async function createSoEntry({
   return entry;
 }
 
-export async function updateSoEntry(id, { qty, lot_name, area_note }) {
+export async function updateSoEntry(id, { qty, rolls, lot_name, area_note }) {
   const numId = Number(id);
   if (!numId) throw new Error('ID entry tidak valid.');
 
@@ -266,14 +373,31 @@ export async function updateSoEntry(id, { qty, lot_name, area_note }) {
   if (readErr || !existingRow) throw new Error('Data input Stock Opname tidak ditemukan.');
 
   const cur = existingRow.after_data || {};
-  const nextQty = qty !== undefined ? Number(qty) : Number(cur.qty || 0);
+  const hasRollsPatch = Array.isArray(rolls) && rolls.length > 0;
+  const cleanRolls = hasRollsPatch
+    ? rolls.map((v) => Math.round(Number(v) * 1000) / 1000).filter((n) => Number.isFinite(n) && n >= 0)
+    : Array.isArray(cur.rolls)
+      ? cur.rolls
+      : [];
+
+  const nextQty = hasRollsPatch
+    ? Math.round(cleanRolls.reduce((s, n) => s + n, 0) * 1000) / 1000
+    : qty !== undefined
+      ? Number(qty)
+      : Number(cur.qty || 0);
   if (!Number.isFinite(nextQty) || nextQty < 0) {
     throw new Error('Qty harus berupa angka valid (>= 0).');
   }
 
+  const nextRollCount = hasRollsPatch
+    ? cleanRolls.length
+    : inferRollCount({ ...cur, qty: nextQty, rolls: cleanRolls });
+
   const nextPayload = {
     ...cur,
     qty: Math.round(nextQty * 1000) / 1000,
+    rolls: cleanRolls,
+    roll_count: nextRollCount,
     lot_name: lot_name !== undefined ? String(lot_name || '').trim() : cur.lot_name || '',
     area_note: area_note !== undefined ? String(area_note || '').trim() : cur.area_note || '',
     sheet_synced: false,
@@ -328,12 +452,14 @@ export function aggregateSoRecap(entries = []) {
         lot_name: e.lot_name || '',
         uom: e.uom || 'pcs',
         total_qty: 0,
+        total_rolls: 0,
         entry_count: 0,
         counters_set: new Set()
       });
     }
     const rec = map.get(key);
     rec.total_qty = Math.round((rec.total_qty + Number(e.qty || 0)) * 1000) / 1000;
+    rec.total_rolls += inferRollCount(e);
     rec.entry_count += 1;
     if (e.counter_name) rec.counters_set.add(e.counter_name);
   }
@@ -376,7 +502,7 @@ export async function fullSyncToGoogleSheet(webhookUrl) {
     throw new Error('URL Web App Google Apps Script belum diisi.');
   }
 
-  const entries = await listSoEntries({ limit: 5000 });
+  const entries = await listSoEntries({ limit: 20000 });
   const chronological = [...entries].reverse();
   const recaps = aggregateSoRecap(chronological);
 

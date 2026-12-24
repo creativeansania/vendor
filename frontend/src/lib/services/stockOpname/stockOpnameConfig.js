@@ -179,6 +179,7 @@ const SHEET_HEADERS = [
   'No. Lot / Roll',
   'Qty',
   'Satuan',
+  'Jumlah Roll',
   'Area / Catatan'
 ];
 
@@ -190,6 +191,7 @@ const REKAP_HEADERS = [
   'No. Lot / Roll',
   'Total Hitung Fisik',
   'Satuan',
+  'Total Roll',
   'Jumlah Input Parsial',
   'Daftar User Penginput'
 ];
@@ -224,6 +226,7 @@ function entryToRow(e) {
     e.lot_name || '',
     Number(e.qty || 0),
     e.uom || 'pcs',
+    Number(e.roll_count || 0),
     e.area_note || ''
   ];
 }
@@ -238,6 +241,17 @@ function doPost(e) {
     if (payload.action === 'append_entry' && payload.entry) {
       const ent = payload.entry;
       const sh = getOrCreateSheet(ss, ent.sheet || 'LAINNYA', SHEET_HEADERS);
+      // Anti-duplicate guard by Entry ID in column A
+      const entryIdStr = String(ent.id || '');
+      if (entryIdStr && sh.getLastRow() > 1) {
+        const ids = sh.getRange(2, 1, sh.getLastRow() - 1, 1).getValues();
+        for (var i = 0; i < ids.length; i++) {
+          if (String(ids[i][0]) === entryIdStr) {
+            return ContentService.createTextOutput(JSON.stringify({ ok: true, action: 'append_entry', skipped_dup: true }))
+              .setMimeType(ContentService.MimeType.JSON);
+          }
+        }
+      }
       sh.appendRow(entryToRow(ent));
       return ContentService.createTextOutput(JSON.stringify({ ok: true, action: 'append_entry' }))
         .setMimeType(ContentService.MimeType.JSON);
@@ -283,6 +297,7 @@ function doPost(e) {
             r.lot_name || '',
             Number(r.total_qty || 0),
             r.uom || 'pcs',
+            Number(r.total_rolls || 0),
             Number(r.entry_count || 0),
             (r.counters || []).join(', ')
           ];

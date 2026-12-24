@@ -15,7 +15,7 @@ export async function GET(req) {
     const sheet = String(searchParams.get('sheet') || '').trim();
     const warehouse = String(searchParams.get('warehouse') || '').trim();
     const counter = String(searchParams.get('counter') || '').trim();
-    const limit = Math.min(1000, Math.max(10, Number(searchParams.get('limit') || 200)));
+    const limit = Math.min(5000, Math.max(10, Number(searchParams.get('limit') || 500)));
 
     const [entries, config] = await Promise.all([
       listSoEntries({ sheet, warehouseCode: warehouse, counterName: counter, limit }),
@@ -66,6 +66,7 @@ export async function PATCH(req) {
     const body = await req.json();
     const entry = await updateSoEntry(body?.id, {
       qty: body?.qty,
+      rolls: Array.isArray(body?.rolls) ? body.rolls : undefined,
       lot_name: body?.lot_name,
       area_note: body?.area_note
     });

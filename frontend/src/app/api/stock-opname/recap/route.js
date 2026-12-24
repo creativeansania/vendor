@@ -72,7 +72,7 @@ export async function GET(req) {
     const refreshRef = searchParams.get('refresh_ref') === '1';
 
     const [entries, config, approvalsRes] = await Promise.all([
-      listSoEntries({ sheet, warehouseCode: warehouse, limit: 3000 }),
+      listSoEntries({ sheet, warehouseCode: warehouse, limit: 20000 }),
       getSoConfig(),
       getSoApprovalsMap()
     ]);
@@ -175,11 +175,12 @@ export async function GET(req) {
     const summaryBySheet = {};
     for (const e of entries) {
       if (!summaryBySheet[e.sheet]) {
-        summaryBySheet[e.sheet] = { entries: 0, total_qty: 0 };
+        summaryBySheet[e.sheet] = { entries: 0, total_qty: 0, total_rolls: 0 };
       }
       summaryBySheet[e.sheet].entries += 1;
       summaryBySheet[e.sheet].total_qty =
         Math.round((summaryBySheet[e.sheet].total_qty + Number(e.qty || 0)) * 1000) / 1000;
+      summaryBySheet[e.sheet].total_rolls += Number(e.roll_count || 0);
     }
 
     return NextResponse.json({
@@ -251,7 +252,7 @@ export async function POST(req) {
       const journalId = Number(body?.journal_id || 16);
       const jeDate = String(body?.je_date || '').trim();
 
-      const entries = await listSoEntries({ limit: 5000 });
+      const entries = await listSoEntries({ limit: 20000 });
       const recaps = aggregateSoRecap(entries);
       const selectedSet = new Set(selectedKeys);
       const chosen = recaps.filter((r) => selectedSet.has(r.key) && Number(r.odoo_product_id) > 0);
@@ -346,7 +347,7 @@ export async function POST(req) {
       const applyImmediately = Boolean(body?.apply_immediately);
 
       const [entries, approvalsRes] = await Promise.all([
-        listSoEntries({ limit: 5000 }),
+        listSoEntries({ limit: 20000 }),
         getSoApprovalsMap()
       ]);
       const approvalsMap = approvalsRes.map || {};
