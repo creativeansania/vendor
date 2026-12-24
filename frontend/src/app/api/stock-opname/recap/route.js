@@ -12,7 +12,6 @@ import {
 import {
   getOdooOnHandMap,
   getOdooProductCostMap,
-  applyTestingOpnameToOdoo,
   applySelectedOpnameToOdoo,
   createAccountingDraftJournalEntry
 } from '@/lib/services/stockOpname/stockOpnameOdooService';
@@ -402,24 +401,6 @@ export async function POST(req) {
       if (Object.keys(uploadPatch).length > 0) {
         await updateSoApprovalsMap(uploadPatch);
       }
-
-      return NextResponse.json({ success: true, ...result });
-    }
-
-    if (action === 'push_testing_odoo') {
-      const warehouseCode = String(body?.warehouse_code || 'WHGB').trim();
-      const zeroUncounted = body?.zero_uncounted !== false;
-      const applyImmediately = Boolean(body?.apply_immediately);
-
-      const entries = await listSoEntries({ sheet: 'TESTING', warehouseCode, limit: 2000 });
-      const recaps = aggregateSoRecap(entries);
-
-      const result = await applyTestingOpnameToOdoo({
-        warehouseCode,
-        recapItems: recaps,
-        zeroUncountedTesting: zeroUncounted,
-        applyImmediately
-      });
 
       return NextResponse.json({ success: true, ...result });
     }

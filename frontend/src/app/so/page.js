@@ -165,7 +165,7 @@ function generateClientId() {
 export default function StockOpnameInputPage() {
   const [counterName, setCounterName] = useState('');
   const [warehouseCode, setWarehouseCode] = useState('WHGB');
-  const [activeSheet, setActiveSheet] = useState('TESTING');
+  const [activeSheet, setActiveSheet] = useState('KAIN');
 
   // Session settings modal state
   const [sessionModalOpen, setSessionModalOpen] = useState(false);
@@ -246,7 +246,7 @@ export default function StockOpnameInputPage() {
       const json = await res.json();
       if (!res.ok || !json.success) throw new Error(json.message || 'Gagal sinkronisasi ke Google Sheets.');
       showToast(
-        `Sync Google Sheets berhasil: ${json.synced_entries} baris & ${json.synced_recaps} rekap (${json.sheets?.length || 11} tab)`,
+        `Sync Google Sheets berhasil: ${json.synced_entries} baris & ${json.synced_recaps} rekap (${json.sheets?.length || 10} tab)`,
         'success'
       );
       await loadEntries();

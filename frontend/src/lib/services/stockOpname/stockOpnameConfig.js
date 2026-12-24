@@ -26,7 +26,7 @@ export const SO_JOURNAL_OPTIONS = [
 export function resolveInventoryAccountForItem(sheet, uom = '') {
   const s = String(sheet || '').toUpperCase();
   const u = String(uom || '').toLowerCase();
-  if (s === 'GREIGE' || s === 'KAIN' || (s === 'TESTING' && ['yard', 'meter', 'roll', 'm', 'yd'].includes(u))) {
+  if (s === 'GREIGE' || s === 'KAIN' || ['yard', 'meter', 'roll', 'm', 'yd'].includes(u)) {
     return SO_INVENTORY_ACCOUNTS.bahan_baku;
   }
   return SO_INVENTORY_ACCOUNTS.barang_jadi;
@@ -43,15 +43,6 @@ export const SO_WAREHOUSE_BY_CODE = Object.fromEntries(
 );
 
 export const SO_SHEETS = [
-  {
-    key: 'TESTING',
-    label: 'TESTING (Percobaan)',
-    group: 'testing',
-    defaultUom: 'pcs',
-    showLot: false,
-    allowManual: true,
-    odooDomain: [['active', '=', true], ['name', 'ilike', 'Testing']]
-  },
   {
     key: 'KAIN',
     label: 'KAIN',

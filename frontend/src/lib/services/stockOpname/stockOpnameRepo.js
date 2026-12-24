@@ -20,7 +20,7 @@ function normalizeEntryRow(row) {
   return {
     id: row.id,
     client_id: d.client_id || null,
-    sheet: d.sheet || 'TESTING',
+    sheet: d.sheet || 'KAIN',
     warehouse_code: d.warehouse_code || 'WHGB',
     location_id: d.location_id || SO_WAREHOUSE_BY_CODE[d.warehouse_code]?.locationId || null,
     counter_name: d.counter_name || 'Tanpa Nama',

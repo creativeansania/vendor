@@ -333,7 +333,7 @@ export default function StockOpnameRecapPage() {
       const json = await res.json();
       if (!res.ok || !json.success) throw new Error(json.message);
       showToast(
-        `Sync Google Sheets berhasil: ${json.synced_entries} baris & ${json.synced_recaps} rekap (${json.sheets?.length || 11} tab)`,
+        `Sync Google Sheets berhasil: ${json.synced_entries} baris & ${json.synced_recaps} rekap (${json.sheets?.length || 10} tab)`,
         'success'
       );
     } catch (err) {
@@ -1412,7 +1412,7 @@ export default function StockOpnameRecapPage() {
                   fontWeight: 600
                 }}
               >
-                <option value="">Semua Sheet (11 Tab)</option>
+                <option value="">Semua Sheet ({SO_SHEETS.length} Tab)</option>
                 {SO_SHEETS.map((s) => {
                   const st = summaryBySheet[s.key];
                   return (

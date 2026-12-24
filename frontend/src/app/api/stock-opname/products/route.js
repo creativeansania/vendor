@@ -7,7 +7,7 @@ export const maxDuration = 30;
 export async function GET(req) {
   const { searchParams } = new URL(req.url);
   try {
-    const sheet = String(searchParams.get('sheet') || 'TESTING').trim();
+    const sheet = String(searchParams.get('sheet') || 'KAIN').trim();
     const q = String(searchParams.get('q') || '').trim();
     const wantAll = searchParams.get('all') === '1';
     const sheetDef = SO_SHEET_BY_KEY[sheet];
