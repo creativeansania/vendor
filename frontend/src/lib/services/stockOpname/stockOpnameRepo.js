@@ -131,7 +131,13 @@ export async function saveSoConfig({
   return getSoConfig();
 }
 
-export async function listSoEntries({ sheet = '', warehouseCode = '', counterName = '', limit = 5000 } = {}) {
+export async function listSoEntries({
+  sheet = '',
+  warehouseCode = '',
+  counterName = '',
+  limit = 5000,
+  dedupeClientId = true
+} = {}) {
   const maxRows = Math.max(1, Number(limit) || 5000);
   const pageSize = 1000; // Supabase PostgREST caps each request at 1000 rows
   const rawRows = [];
@@ -168,16 +174,18 @@ export async function listSoEntries({ sheet = '', warehouseCode = '', counterNam
 
   let list = rawRows.map(normalizeEntryRow).filter(Boolean);
 
-  // Deduplicate by client_id on read as an extra safety net (keep earliest/lowest id)
-  const seenClientIds = new Map();
-  for (const item of [...list].reverse()) {
-    if (item.client_id) {
-      if (!seenClientIds.has(item.client_id)) {
-        seenClientIds.set(item.client_id, item.id);
+  if (dedupeClientId) {
+    // Deduplicate by client_id on read as an extra safety net (keep earliest/lowest id)
+    const seenClientIds = new Map();
+    for (const item of [...list].reverse()) {
+      if (item.client_id) {
+        if (!seenClientIds.has(item.client_id)) {
+          seenClientIds.set(item.client_id, item.id);
+        }
       }
     }
+    list = list.filter((item) => !item.client_id || seenClientIds.get(item.client_id) === item.id);
   }
-  list = list.filter((item) => !item.client_id || seenClientIds.get(item.client_id) === item.id);
 
   if (counterName) {
     const target = String(counterName).trim().toLowerCase();
@@ -428,6 +436,148 @@ export async function deleteSoEntry(id) {
 
   if (error) throw new Error(`Gagal menghapus input SO: ${error.message}`);
   return { deleted: true, id: numId };
+}
+
+export async function deleteSoEntriesBulk(ids = []) {
+  const cleanIds = Array.from(
+    new Set((Array.isArray(ids) ? ids : []).map((v) => Number(v)).filter((n) => Number.isInteger(n) && n > 0))
+  );
+  if (cleanIds.length === 0) throw new Error('Pilih minimal 1 ID baris untuk dihapus.');
+
+  const { error } = await supabaseServer
+    .from('audit_logs')
+    .delete()
+    .in('id', cleanIds)
+    .eq('user_id', SYSTEM_USER_ID)
+    .eq('action', ENTRY_ACTION);
+
+  if (error) throw new Error(`Gagal menghapus baris duplikat: ${error.message}`);
+  return { deleted_ids: cleanIds, deleted_count: cleanIds.length };
+}
+
+/**
+ * Scan raw (un-deduplicated) Stock Opname entries for potential duplicates.
+ * Never modifies or deletes anything — strictly read-only inspection for admin review.
+ * - Level 1 (exact_groups): identical client_id OR identical payload within <= 3 seconds.
+ * - Level 2 (near_groups): identical (sheet, wh, counter, product, lot, qty, area_note) within windowSeconds.
+ */
+export async function findSoDuplicateGroups({
+  sheet = '',
+  warehouseCode = '',
+  windowSeconds = 300
+} = {}) {
+  const rawDesc = await listSoEntries({
+    sheet,
+    warehouseCode,
+    limit: 20000,
+    dedupeClientId: false
+  });
+  // Sort chronologically (lowest id first = original entry)
+  const entries = [...rawDesc].sort((a, b) => a.id - b.id);
+
+  const exactGroups = [];
+  const exactMemberIds = new Set();
+
+  // 1A. Same client_id (100% same submit click)
+  const byClientId = new Map();
+  for (const e of entries) {
+    if (!e.client_id) continue;
+    if (!byClientId.has(e.client_id)) byClientId.set(e.client_id, []);
+    byClientId.get(e.client_id).push(e);
+  }
+  for (const [cid, items] of byClientId.entries()) {
+    if (items.length < 2) continue;
+    items.forEach((x) => exactMemberIds.add(x.id));
+    const maxGapMs = Math.max(
+      0,
+      new Date(items[items.length - 1].created_at).getTime() - new Date(items[0].created_at).getTime()
+    );
+    exactGroups.push({
+      group_id: `cid:${cid}`,
+      reason_type: 'same_client_id',
+      reason_label: 'Duplikat Sistem (1 klik masuk 2x)',
+      gap_ms: maxGapMs,
+      items
+    });
+  }
+
+  // Build exact content signature for remaining entries
+  const sigOf = (e) =>
+    [
+      e.sheet,
+      e.warehouse_code,
+      String(e.counter_name || '').trim().toUpperCase(),
+      e.odoo_product_id ? `id:${e.odoo_product_id}` : `name:${String(e.product_name || '').trim().toLowerCase()}`,
+      String(e.lot_name || '').trim().toUpperCase(),
+      String(Number(e.qty || 0)),
+      String(e.area_note || '').trim().toLowerCase()
+    ].join('|');
+
+  const bySig = new Map();
+  for (const e of entries) {
+    if (exactMemberIds.has(e.id)) continue;
+    const sig = sigOf(e);
+    if (!bySig.has(sig)) bySig.set(sig, []);
+    bySig.get(sig).push(e);
+  }
+
+  const nearGroups = [];
+  const maxWindowMs = windowSeconds > 0 ? windowSeconds * 1000 : Infinity;
+
+  for (const [sig, list] of bySig.entries()) {
+    if (list.length < 2) continue;
+    // Cluster consecutive items within maxWindowMs
+    let cluster = [list[0]];
+    const flushCluster = () => {
+      if (cluster.length < 2) return;
+      const gapMs = Math.max(
+        0,
+        new Date(cluster[cluster.length - 1].created_at).getTime() - new Date(cluster[0].created_at).getTime()
+      );
+      if (gapMs <= 3000) {
+        exactGroups.push({
+          group_id: `fast:${cluster[0].id}`,
+          reason_type: 'fast_double_submit',
+          reason_label: 'Duplikat Sistem (≤ 3 detik identik)',
+          gap_ms: gapMs,
+          items: cluster
+        });
+      } else {
+        nearGroups.push({
+          group_id: `near:${cluster[0].id}`,
+          reason_type: 'near_same_input',
+          reason_label: 'Input Mirip Berdekatan (Cek ke Petugas)',
+          gap_ms: gapMs,
+          items: cluster
+        });
+      }
+    };
+
+    for (let i = 1; i < list.length; i++) {
+      const prevTs = new Date(list[i - 1].created_at).getTime();
+      const curTs = new Date(list[i].created_at).getTime();
+      if (curTs - prevTs <= maxWindowMs) {
+        cluster.push(list[i]);
+      } else {
+        flushCluster();
+        cluster = [list[i]];
+      }
+    }
+    flushCluster();
+  }
+
+  // Sort newest first so admin sees latest activity at top
+  exactGroups.sort((a, b) => b.items[0].id - a.items[0].id);
+  nearGroups.sort((a, b) => b.items[0].id - a.items[0].id);
+
+  return {
+    total_rows_scanned: entries.length,
+    window_seconds: windowSeconds,
+    exact_groups: exactGroups,
+    near_groups: nearGroups,
+    exact_extra_count: exactGroups.reduce((s, g) => s + (g.items.length - 1), 0),
+    near_extra_count: nearGroups.reduce((s, g) => s + (g.items.length - 1), 0)
+  };
 }
 
 /**

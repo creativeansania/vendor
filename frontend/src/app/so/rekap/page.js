@@ -19,7 +19,10 @@ import {
   ChevronRight,
   ShieldCheck,
   Lock,
-  FileCheck2
+  FileCheck2,
+  CopyCheck,
+  Trash2,
+  X
 } from 'lucide-react';
 import ThemeToggle from '@/components/ThemeToggle';
 import {
@@ -60,6 +63,29 @@ function escapeCsv(val) {
 
 function getTodayWib() {
   return new Date(Date.now() + 7 * 60 * 60 * 1000).toISOString().slice(0, 10);
+}
+
+function formatWibTime(iso) {
+  if (!iso) return '-';
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return iso;
+  return new Intl.DateTimeFormat('id-ID', {
+    day: '2-digit',
+    month: 'short',
+    hour: '2-digit',
+    minute: '2-digit',
+    second: '2-digit',
+    timeZone: 'Asia/Jakarta'
+  }).format(d);
+}
+
+function formatGapMs(ms) {
+  const n = Number(ms || 0);
+  if (n < 1000) return `${n} ms`;
+  if (n < 60000) return `${(n / 1000).toFixed(1)} dtk`;
+  const min = Math.floor(n / 60000);
+  const sec = Math.round((n % 60000) / 1000);
+  return sec > 0 ? `${min} mnt ${sec} dtk` : `${min} mnt`;
 }
 
 export default function StockOpnameRecapPage() {
@@ -114,6 +140,103 @@ export default function StockOpnameRecapPage() {
     if (toastTimerRef.current) clearTimeout(toastTimerRef.current);
     toastTimerRef.current = setTimeout(() => setToast(null), 4200);
   }, []);
+
+  // Duplicate Checker modal state (read-only scan; NEVER auto-deletes)
+  const [dupModalOpen, setDupModalOpen] = useState(false);
+  const [dupWindowSec, setDupWindowSec] = useState(300);
+  const [dupLoading, setDupLoading] = useState(false);
+  const [dupDeletingId, setDupDeletingId] = useState(null);
+  const [dupReport, setDupReport] = useState(null);
+  const [dupNeedSheetSync, setDupNeedSheetSync] = useState(false);
+
+  const runDuplicateScan = useCallback(
+    async (windowOverride) => {
+      const win = windowOverride !== undefined ? windowOverride : dupWindowSec;
+      setDupLoading(true);
+      try {
+        const res = await fetch('/api/stock-opname/recap', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            action: 'check_duplicates',
+            sheet: filterSheet || '',
+            warehouse: filterWarehouse || '',
+            window_seconds: win
+          })
+        });
+        const json = await res.json();
+        if (!res.ok || !json.success) throw new Error(json.message || 'Gagal mengecek duplikat.');
+        setDupReport(json);
+      } catch (err) {
+        showToast(err.message, 'error');
+      } finally {
+        setDupLoading(false);
+      }
+    },
+    [dupWindowSec, filterSheet, filterWarehouse, showToast]
+  );
+
+  const handleOpenDupModal = () => {
+    setDupModalOpen(true);
+    setDupNeedSheetSync(false);
+    runDuplicateScan(dupWindowSec);
+  };
+
+  const handleDeleteDuplicateRow = async (item) => {
+    if (
+      !window.confirm(
+        `Hapus baris #${item.id}?\n\n• Produk: ${item.product_name}\n• Qty: ${formatNum(item.qty)} ${item.uom}${item.roll_count > 0 ? ` (${item.roll_count} roll)` : ''}\n• Petugas: ${item.counter_name}\n• Waktu: ${formatWibTime(item.created_at)}\n\nData yang dihapus tidak bisa dibatalkan.`
+      )
+    ) {
+      return;
+    }
+    setDupDeletingId(item.id);
+    try {
+      const res = await fetch('/api/stock-opname/recap', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ action: 'delete_duplicate_ids', ids: [item.id] })
+      });
+      const json = await res.json();
+      if (!res.ok || !json.success) throw new Error(json.message || 'Gagal menghapus baris.');
+      setDupNeedSheetSync(true);
+      showToast(`Baris #${item.id} dihapus. Klik Sync Sheets agar Google Sheets ikut terupdate.`, 'success');
+      await Promise.all([runDuplicateScan(dupWindowSec), loadRecap()]);
+    } catch (err) {
+      showToast(err.message, 'error');
+    } finally {
+      setDupDeletingId(null);
+    }
+  };
+
+  const handleDeleteAllExactDuplicates = async () => {
+    const extraIds = (dupReport?.exact_groups || []).flatMap((g) => g.items.slice(1).map((x) => x.id));
+    if (extraIds.length === 0) return;
+    if (
+      !window.confirm(
+        `Hapus ${extraIds.length} baris DUPLIKAT SISTEM (baris asli pertama di setiap grup tetap disimpan)?\n\nID yang akan dihapus: ${extraIds.join(', ')}`
+      )
+    ) {
+      return;
+    }
+    setDupDeletingId('BULK_EXACT');
+    try {
+      const res = await fetch('/api/stock-opname/recap', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ action: 'delete_duplicate_ids', ids: extraIds })
+      });
+      const json = await res.json();
+      if (!res.ok || !json.success) throw new Error(json.message || 'Gagal menghapus duplikat.');
+      setDupNeedSheetSync(true);
+      showToast(`${json.deleted_count} duplikat sistem dihapus. Klik Sync Sheets agar Google Sheets ikut terupdate.`, 'success');
+      await Promise.all([runDuplicateScan(dupWindowSec), loadRecap()]);
+    } catch (err) {
+      showToast(err.message, 'error');
+    } finally {
+      setDupDeletingId(null);
+    }
+  };
 
   useEffect(() => {
     setJeDate(getTodayWib());
@@ -635,6 +758,28 @@ export default function StockOpnameRecapPage() {
                 <span>{syncingSheet ? 'Syncing...' : 'Sync Sheets'}</span>
               </button>
             )}
+            <button
+              type="button"
+              onClick={handleOpenDupModal}
+              style={{
+                display: 'inline-flex',
+                alignItems: 'center',
+                gap: '5px',
+                height: '36px',
+                padding: '0 12px',
+                borderRadius: '9px',
+                border: '1px solid var(--so-amber-border)',
+                background: 'var(--so-amber-bg)',
+                color: 'var(--so-amber)',
+                fontSize: '0.78rem',
+                fontWeight: 700,
+                cursor: 'pointer'
+              }}
+              title="Scan data mentah untuk mengecek duplikat sistem atau input mirip"
+            >
+              <CopyCheck size={14} />
+              <span>Cek Duplikat</span>
+            </button>
             <button
               type="button"
               onClick={handleExportCsv}
@@ -1818,6 +1963,315 @@ export default function StockOpnameRecapPage() {
           )}
         </section>
       </main>
+
+      {/* MODAL: CEK DUPLIKAT DATA (Admin Review — Tidak Pernah Hapus Otomatis) */}
+      {dupModalOpen && (
+        <div
+          className="so-modal-backdrop"
+          onClick={() => setDupModalOpen(false)}
+          style={{ alignItems: 'center', padding: '14px' }}
+        >
+          <div
+            className="so-modal-sheet so-slide-up"
+            onClick={(e) => e.stopPropagation()}
+            style={{
+              maxWidth: '780px',
+              width: '100%',
+              maxHeight: '88dvh',
+              borderRadius: '16px',
+              padding: '18px',
+              gap: '12px'
+            }}
+          >
+            <div style={{ display: 'flex', alignItems: 'flex-start', justifyContent: 'space-between', gap: '10px' }}>
+              <div>
+                <h3 style={{ margin: 0, fontSize: '1rem', fontWeight: 800, color: 'var(--so-text)', display: 'flex', alignItems: 'center', gap: '7px' }}>
+                  <CopyCheck size={18} />
+                  <span>Cek Duplikat Data Stock Opname</span>
+                </h3>
+                <p style={{ margin: '3px 0 0', fontSize: '0.74rem', color: 'var(--so-text-muted)' }}>
+                  Cakupan: <strong>{filterWarehouse || 'Semua Gudang'}</strong> · <strong>{filterSheet || 'Semua Sheet'}</strong>
+                  {dupReport ? ` · ${formatNum(dupReport.total_rows_scanned)} baris dicek` : ''}
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setDupModalOpen(false)}
+                style={{
+                  width: '32px',
+                  height: '32px',
+                  borderRadius: '8px',
+                  border: '1px solid var(--so-border)',
+                  background: 'var(--so-surface-subtle)',
+                  color: 'var(--so-text-muted)',
+                  display: 'flex',
+                  alignItems: 'center',
+                  justifyContent: 'center',
+                  cursor: 'pointer',
+                  flexShrink: 0
+                }}
+              >
+                <X size={16} />
+              </button>
+            </div>
+
+            {/* Filter rentang waktu & Scan Ulang */}
+            <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '8px', flexWrap: 'wrap', padding: '8px 10px', borderRadius: '10px', background: 'var(--so-surface-subtle)', border: '1px solid var(--so-border)' }}>
+              <div style={{ display: 'flex', alignItems: 'center', gap: '6px', flexWrap: 'wrap', fontSize: '0.75rem', color: 'var(--so-text-2)' }}>
+                <span style={{ fontWeight: 600 }}>Rentang cek input mirip:</span>
+                {[
+                  { label: '5 menit', val: 300 },
+                  { label: '30 menit', val: 1800 },
+                  { label: 'Semua waktu', val: 0 }
+                ].map((opt) => (
+                  <button
+                    key={opt.val}
+                    type="button"
+                    onClick={() => {
+                      setDupWindowSec(opt.val);
+                      runDuplicateScan(opt.val);
+                    }}
+                    style={{
+                      padding: '4px 9px',
+                      borderRadius: '7px',
+                      border: dupWindowSec === opt.val ? '1.5px solid var(--so-accent-bg)' : '1px solid var(--so-border-strong)',
+                      background: dupWindowSec === opt.val ? 'var(--so-accent-bg)' : 'var(--so-surface)',
+                      color: dupWindowSec === opt.val ? 'var(--so-accent-text)' : 'var(--so-text-2)',
+                      fontSize: '0.72rem',
+                      fontWeight: 700,
+                      cursor: 'pointer'
+                    }}
+                  >
+                    {opt.label}
+                  </button>
+                ))}
+              </div>
+              <button
+                type="button"
+                onClick={() => runDuplicateScan(dupWindowSec)}
+                disabled={dupLoading}
+                style={{
+                  display: 'inline-flex',
+                  alignItems: 'center',
+                  gap: '5px',
+                  padding: '5px 10px',
+                  borderRadius: '7px',
+                  border: '1px solid var(--so-border-strong)',
+                  background: 'var(--so-surface)',
+                  color: 'var(--so-text)',
+                  fontSize: '0.73rem',
+                  fontWeight: 700,
+                  cursor: 'pointer'
+                }}
+              >
+                <RefreshCw size={13} className={dupLoading ? 'so-spin' : ''} />
+                <span>{dupLoading ? 'Mengecek...' : 'Scan Ulang'}</span>
+              </button>
+            </div>
+
+            {dupNeedSheetSync && sheetConnected && (
+              <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '8px', flexWrap: 'wrap', padding: '8px 12px', borderRadius: '10px', background: 'var(--so-green-bg)', border: '1px solid var(--so-green-border)', fontSize: '0.75rem', color: 'var(--so-green)' }}>
+                <span style={{ fontWeight: 600 }}>Ada baris yang dihapus — klik Sync Sheets agar Google Sheets ikut terupdate.</span>
+                <button
+                  type="button"
+                  onClick={async () => {
+                    await handleFullSyncSheet();
+                    setDupNeedSheetSync(false);
+                  }}
+                  disabled={syncingSheet}
+                  className="so-sync-btn"
+                  style={{ height: '30px', fontSize: '0.72rem' }}
+                >
+                  <UploadCloud size={13} className={syncingSheet ? 'so-spin' : ''} />
+                  <span>{syncingSheet ? 'Syncing...' : 'Sync Sheets Sekarang'}</span>
+                </button>
+              </div>
+            )}
+
+            {/* Hasil Scan */}
+            <div style={{ overflowY: 'auto', display: 'flex', flexDirection: 'column', gap: '14px', paddingRight: '2px' }}>
+              {dupLoading && !dupReport ? (
+                <div style={{ padding: '32px', textAlign: 'center', color: 'var(--so-text-muted)', fontSize: '0.82rem' }}>
+                  Memindai seluruh baris Stock Opname...
+                </div>
+              ) : dupReport ? (
+                <>
+                  {/* LEVEL 1: DUPLIKAT SISTEM (PASTI KEMBAR) */}
+                  <div style={{ display: 'flex', flexDirection: 'column', gap: '8px' }}>
+                    <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '8px', flexWrap: 'wrap' }}>
+                      <div style={{ fontSize: '0.8rem', fontWeight: 800, color: dupReport.exact_extra_count > 0 ? 'var(--so-red)' : 'var(--so-green)' }}>
+                        1. Duplikat Sistem / Pasti Kembar ({dupReport.exact_extra_count} baris ekstra)
+                      </div>
+                      {dupReport.exact_extra_count > 0 && (
+                        <button
+                          type="button"
+                          disabled={dupDeletingId !== null}
+                          onClick={handleDeleteAllExactDuplicates}
+                          style={{
+                            display: 'inline-flex',
+                            alignItems: 'center',
+                            gap: '5px',
+                            padding: '5px 10px',
+                            borderRadius: '7px',
+                            border: 'none',
+                            background: 'var(--so-red)',
+                            color: '#ffffff',
+                            fontSize: '0.72rem',
+                            fontWeight: 700,
+                            cursor: 'pointer'
+                          }}
+                        >
+                          <Trash2 size={12} />
+                          <span>Hapus {dupReport.exact_extra_count} Duplikat Sistem</span>
+                        </button>
+                      )}
+                    </div>
+
+                    {dupReport.exact_groups.length === 0 ? (
+                      <div style={{ padding: '10px 12px', borderRadius: '9px', background: 'var(--so-green-bg)', border: '1px solid var(--so-green-border)', color: 'var(--so-green)', fontSize: '0.76rem', fontWeight: 600, display: 'flex', alignItems: 'center', gap: '6px' }}>
+                        <CheckCircle2 size={15} />
+                        <span>Aman! Tidak ditemukan duplikat sistem (1 klik masuk 2x) pada {formatNum(dupReport.total_rows_scanned)} baris.</span>
+                      </div>
+                    ) : (
+                      dupReport.exact_groups.map((grp) => (
+                        <div key={grp.group_id} style={{ border: '1px solid var(--so-red-border)', borderRadius: '10px', overflow: 'hidden', background: 'var(--so-surface)' }}>
+                          <div style={{ padding: '7px 10px', background: 'var(--so-red-bg)', color: 'var(--so-red)', fontSize: '0.72rem', fontWeight: 700, display: 'flex', justifyContent: 'space-between', gap: '8px', flexWrap: 'wrap' }}>
+                            <span>{grp.reason_label} · {grp.items[0].sheet} ({grp.items[0].warehouse_code})</span>
+                            <span>Jeda: {formatGapMs(grp.gap_ms)}</span>
+                          </div>
+                          {grp.items.map((item, idx) => (
+                            <div
+                              key={item.id}
+                              style={{
+                                padding: '8px 10px',
+                                borderTop: idx === 0 ? 'none' : '1px solid var(--so-border)',
+                                display: 'flex',
+                                alignItems: 'center',
+                                justifyContent: 'space-between',
+                                gap: '10px',
+                                fontSize: '0.74rem'
+                              }}
+                            >
+                              <div style={{ minWidth: 0, flex: 1 }}>
+                                <div style={{ display: 'flex', alignItems: 'center', gap: '6px', flexWrap: 'wrap' }}>
+                                  <span style={{ fontSize: '0.66rem', fontWeight: 800, padding: '1px 6px', borderRadius: '999px', background: idx === 0 ? 'var(--so-green-bg)' : 'var(--so-red-bg)', color: idx === 0 ? 'var(--so-green)' : 'var(--so-red)' }}>
+                                    {idx === 0 ? `ASLI #${item.id}` : `KEMBAR #${item.id}`}
+                                  </span>
+                                  <strong style={{ color: 'var(--so-text)' }}>{item.product_name}</strong>
+                                </div>
+                                <div style={{ color: 'var(--so-text-muted)', fontSize: '0.7rem', marginTop: '2px' }}>
+                                  {formatWibTime(item.created_at)} · {item.counter_name} · <strong>{formatNum(item.qty)} {item.uom}</strong>
+                                  {item.roll_count > 0 ? ` (${item.roll_count} roll)` : ''}
+                                  {item.area_note ? ` · ${item.area_note.slice(0, 60)}` : ''}
+                                </div>
+                              </div>
+                              <button
+                                type="button"
+                                disabled={dupDeletingId !== null}
+                                onClick={() => handleDeleteDuplicateRow(item)}
+                                style={{
+                                  display: 'inline-flex',
+                                  alignItems: 'center',
+                                  gap: '4px',
+                                  padding: '5px 9px',
+                                  borderRadius: '7px',
+                                  border: '1px solid var(--so-red-border)',
+                                  background: idx === 0 ? 'transparent' : 'var(--so-red-bg)',
+                                  color: 'var(--so-red)',
+                                  fontSize: '0.7rem',
+                                  fontWeight: 700,
+                                  cursor: 'pointer',
+                                  flexShrink: 0
+                                }}
+                              >
+                                <Trash2 size={12} />
+                                <span>{dupDeletingId === item.id ? '...' : 'Hapus'}</span>
+                              </button>
+                            </div>
+                          ))}
+                        </div>
+                      ))
+                    )}
+                  </div>
+
+                  {/* LEVEL 2: INPUT MIRIP BERDEKATAN (PERLU KONFIRMASI PETUGAS) */}
+                  <div style={{ display: 'flex', flexDirection: 'column', gap: '8px' }}>
+                    <div style={{ fontSize: '0.8rem', fontWeight: 800, color: 'var(--so-amber)' }}>
+                      2. Indikasi Input Mirip Berdekatan ({dupReport.near_groups.length} grup · {dupReport.near_extra_count} baris)
+                    </div>
+                    <div style={{ fontSize: '0.71rem', color: 'var(--so-text-muted)', marginTop: '-4px' }}>
+                      Petugas, produk, qty, dan catatan sama dengan klik Simpan terpisah. <strong>Bisa jadi memang 2 tumpukan/karung fisik berbeda</strong> — konfirmasi dulu ke petugas sebelum menghapus.
+                    </div>
+
+                    {dupReport.near_groups.length === 0 ? (
+                      <div style={{ padding: '10px 12px', borderRadius: '9px', background: 'var(--so-surface-subtle)', border: '1px solid var(--so-border)', color: 'var(--so-text-muted)', fontSize: '0.75rem' }}>
+                        Tidak ada input mirip berdekatan dalam rentang waktu ini.
+                      </div>
+                    ) : (
+                      dupReport.near_groups.map((grp) => (
+                        <div key={grp.group_id} style={{ border: '1px solid var(--so-amber-border)', borderRadius: '10px', overflow: 'hidden', background: 'var(--so-surface)' }}>
+                          <div style={{ padding: '6px 10px', background: 'var(--so-amber-bg)', color: 'var(--so-amber)', fontSize: '0.71rem', fontWeight: 700, display: 'flex', justifyContent: 'space-between', gap: '8px', flexWrap: 'wrap' }}>
+                            <span>{grp.items[0].sheet} ({grp.items[0].warehouse_code}) · {grp.items[0].counter_name}</span>
+                            <span>{grp.items.length}x input · rentang {formatGapMs(grp.gap_ms)}</span>
+                          </div>
+                          {grp.items.map((item, idx) => (
+                            <div
+                              key={item.id}
+                              style={{
+                                padding: '7px 10px',
+                                borderTop: idx === 0 ? 'none' : '1px solid var(--so-border)',
+                                display: 'flex',
+                                alignItems: 'center',
+                                justifyContent: 'space-between',
+                                gap: '10px',
+                                fontSize: '0.73rem'
+                              }}
+                            >
+                              <div style={{ minWidth: 0, flex: 1 }}>
+                                <div style={{ fontWeight: 700, color: 'var(--so-text)' }}>
+                                  #{item.id} · {item.product_name}
+                                </div>
+                                <div style={{ color: 'var(--so-text-muted)', fontSize: '0.69rem', marginTop: '2px' }}>
+                                  {formatWibTime(item.created_at)} · <strong>{formatNum(item.qty)} {item.uom}</strong>
+                                  {item.roll_count > 0 ? ` (${item.roll_count} roll)` : ''}
+                                  {item.lot_name ? ` · Lot: ${item.lot_name}` : ''}
+                                  {item.area_note ? ` · ${item.area_note.slice(0, 60)}` : ''}
+                                </div>
+                              </div>
+                              <button
+                                type="button"
+                                disabled={dupDeletingId !== null}
+                                onClick={() => handleDeleteDuplicateRow(item)}
+                                style={{
+                                  display: 'inline-flex',
+                                  alignItems: 'center',
+                                  gap: '4px',
+                                  padding: '5px 9px',
+                                  borderRadius: '7px',
+                                  border: '1px solid var(--so-border-strong)',
+                                  background: 'var(--so-surface-subtle)',
+                                  color: 'var(--so-red)',
+                                  fontSize: '0.7rem',
+                                  fontWeight: 700,
+                                  cursor: 'pointer',
+                                  flexShrink: 0
+                                }}
+                              >
+                                <Trash2 size={12} />
+                                <span>{dupDeletingId === item.id ? '...' : 'Hapus'}</span>
+                              </button>
+                            </div>
+                          ))}
+                        </div>
+                      ))
+                    )}
+                  </div>
+                </>
+              ) : null}
+            </div>
+          </div>
+        </div>
+      )}
 
       {/* Floating Toast Notification */}
       {toast && (

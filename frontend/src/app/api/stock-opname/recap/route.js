@@ -7,7 +7,9 @@ import {
   fullSyncToGoogleSheet,
   getRefSheetStockMap,
   getSoApprovalsMap,
-  updateSoApprovalsMap
+  updateSoApprovalsMap,
+  findSoDuplicateGroups,
+  deleteSoEntriesBulk
 } from '@/lib/services/stockOpname/stockOpnameRepo';
 import {
   getOdooOnHandMap,
@@ -227,6 +229,24 @@ export async function POST(req) {
       const cfg = await getSoConfig();
       const targetUrl = String(body?.google_sheet_webhook_url || cfg.google_sheet_webhook_url || '').trim();
       const result = await fullSyncToGoogleSheet(targetUrl);
+      return NextResponse.json({ success: true, ...result });
+    }
+
+    if (action === 'check_duplicates') {
+      const sheet = String(body?.sheet || '').trim();
+      const warehouseCode = String(body?.warehouse || '').trim();
+      const windowSeconds = Number(body?.window_seconds ?? 300);
+      const report = await findSoDuplicateGroups({
+        sheet,
+        warehouseCode,
+        windowSeconds: Number.isFinite(windowSeconds) && windowSeconds >= 0 ? windowSeconds : 300
+      });
+      return NextResponse.json({ success: true, ...report });
+    }
+
+    if (action === 'delete_duplicate_ids') {
+      const ids = Array.isArray(body?.ids) ? body.ids : [];
+      const result = await deleteSoEntriesBulk(ids);
       return NextResponse.json({ success: true, ...result });
     }
 
