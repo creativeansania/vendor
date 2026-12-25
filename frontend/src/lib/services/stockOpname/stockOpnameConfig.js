@@ -1,5 +1,6 @@
 export const DEFAULT_SO_LOT = 'SO-2026';
 export const QUICK_SO_LOTS = ['SO-2026', '1'];
+export const SO_FABRIC_UOMS = ['meter', 'yard', 'kg'];
 
 export const SO_COUNTERS = [
   'LEVI - TEAM 1',
@@ -41,7 +42,7 @@ export const SO_JOURNAL_OPTIONS = [
 export function resolveInventoryAccountForItem(sheet, uom = '') {
   const s = String(sheet || '').toUpperCase();
   const u = String(uom || '').toLowerCase();
-  if (s === 'GREIGE' || s === 'KAIN' || ['yard', 'meter', 'roll', 'm', 'yd'].includes(u)) {
+  if (s === 'GREIGE' || s === 'KAIN' || ['yard', 'meter', 'roll', 'kg', 'm', 'yd'].includes(u)) {
     return SO_INVENTORY_ACCOUNTS.bahan_baku;
   }
   return SO_INVENTORY_ACCOUNTS.barang_jadi;

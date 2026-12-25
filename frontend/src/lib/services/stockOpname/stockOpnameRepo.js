@@ -28,7 +28,7 @@ function inferRollCount(d) {
   const sheetUpper = String(d.sheet || '').toUpperCase();
   const uomLower = String(d.uom || '').toLowerCase();
   if (
-    (sheetUpper === 'KAIN' || sheetUpper === 'GREIGE' || ['yard', 'meter', 'roll', 'm', 'yd'].includes(uomLower)) &&
+    (sheetUpper === 'KAIN' || sheetUpper === 'GREIGE' || ['yard', 'meter', 'roll', 'kg', 'm', 'yd'].includes(uomLower)) &&
     Number(d.qty || 0) > 0
   ) {
     return 1;
@@ -273,7 +273,7 @@ async function createSoEntryInternal(
   const isFabricUnit =
     sheetDef.key === 'KAIN' ||
     sheetDef.key === 'GREIGE' ||
-    ['yard', 'meter', 'roll', 'm', 'yd'].includes(String(uom || sheetDef.defaultUom || '').toLowerCase());
+    ['yard', 'meter', 'roll', 'kg', 'm', 'yd'].includes(String(uom || sheetDef.defaultUom || '').toLowerCase());
   const cleanRolls =
     rawCleanRolls.length > 0
       ? rawCleanRolls

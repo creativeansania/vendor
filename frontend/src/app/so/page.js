@@ -29,6 +29,7 @@ import ThemeToggle from '@/components/ThemeToggle';
 import {
   DEFAULT_SO_LOT,
   QUICK_SO_LOTS,
+  SO_FABRIC_UOMS,
   SO_COUNTERS,
   SO_WAREHOUSES,
   SO_WAREHOUSE_BY_CODE,
@@ -182,7 +183,8 @@ export default function StockOpnameInputPage() {
 
   // Manual & qty inputs
   const [manualName, setManualName] = useState('');
-  const [manualUom, setManualUom] = useState('pcs');
+  const [manualUom, setManualUom] = useState('yard');
+  const [selectedUom, setSelectedUom] = useState('yard');
   const [lotName, setLotName] = useState('');
   const [lotSuggestions, setLotSuggestions] = useState([]);
   const [loadingLots, setLoadingLots] = useState(false);
@@ -222,11 +224,16 @@ export default function StockOpnameInputPage() {
   const qtyInputRef = useRef(null);
   const sheetDef = SO_SHEET_BY_KEY[activeSheet] || SO_SHEETS[0];
   const activeWh = SO_WAREHOUSE_BY_CODE[warehouseCode] || SO_WAREHOUSES[0];
-  const activeUom = isManual || sheetDef.manualOnly ? manualUom : selectedProduct?.uom || sheetDef.defaultUom;
+  const isFabricSheet = activeSheet === 'KAIN' || activeSheet === 'GREIGE';
+  const activeUom =
+    isManual || sheetDef.manualOnly
+      ? manualUom
+      : isFabricSheet
+        ? selectedUom || selectedProduct?.uom || sheetDef.defaultUom
+        : selectedProduct?.uom || sheetDef.defaultUom;
   const isRollMode =
-    activeSheet === 'KAIN' ||
-    activeSheet === 'GREIGE' ||
-    ['yard', 'meter', 'roll', 'm', 'yd'].includes(String(activeUom || '').toLowerCase());
+    isFabricSheet ||
+    ['yard', 'meter', 'roll', 'kg', 'm', 'yd'].includes(String(activeUom || '').toLowerCase());
   const isLotTrackedProduct = !isManual && !sheetDef.manualOnly && selectedProduct?.tracking === 'lot';
   const parsedQty = parseMultiRollQty(qty);
 
@@ -329,6 +336,7 @@ export default function StockOpnameInputPage() {
     setQty('');
     setManualName('');
     setManualUom(def?.defaultUom || 'pcs');
+    setSelectedUom(def?.defaultUom || 'pcs');
     setIsManual(Boolean(def?.manualOnly));
   };
 
@@ -787,7 +795,7 @@ export default function StockOpnameInputPage() {
         entry.sheet === 'KAIN' ||
         entry.sheet === 'GREIGE' ||
         Number(entry.roll_count || 0) > 0 ||
-        ['yard', 'meter', 'roll', 'm', 'yd'].includes(String(entry.uom || '').toLowerCase());
+        ['yard', 'meter', 'roll', 'kg', 'm', 'yd'].includes(String(entry.uom || '').toLowerCase());
 
       let nextQty = Number(editQty);
       let nextRolls;
@@ -1181,7 +1189,7 @@ export default function StockOpnameInputPage() {
                           {selectedProduct.display_name}
                         </div>
                         <div style={{ fontSize: '12px', color: 'var(--text-secondary)' }}>
-                          Satuan: <strong style={{ color: 'var(--text-primary)' }}>{selectedProduct.uom}</strong>
+                          Satuan Odoo: <strong style={{ color: 'var(--text-primary)' }}>{selectedProduct.uom}</strong>
                           {selectedProduct.tracking === 'lot' ? ' · Lot/Roll' : ''}
                         </div>
                       </div>
@@ -1203,6 +1211,37 @@ export default function StockOpnameInputPage() {
                         Ganti
                       </button>
                     </div>
+                    {isFabricSheet && (
+                      <div style={{ marginTop: '10px', paddingTop: '10px', borderTop: '1px solid var(--so-border)' }}>
+                        <div style={{ fontSize: '11px', fontWeight: 600, color: 'var(--so-text-muted)', marginBottom: '6px' }}>
+                          Pilih Satuan Hitung ({activeSheet})
+                        </div>
+                        <div style={{ display: 'grid', gridTemplateColumns: 'repeat(3, 1fr)', gap: '6px' }}>
+                          {SO_FABRIC_UOMS.map((u) => {
+                            const active = String(activeUom || '').toLowerCase() === u;
+                            return (
+                              <button
+                                key={u}
+                                type="button"
+                                onClick={() => setSelectedUom(u)}
+                                style={{
+                                  padding: '8px 6px',
+                                  borderRadius: '8px',
+                                  border: active ? '1.5px solid var(--so-accent-bg)' : '1px solid var(--so-border-strong)',
+                                  background: active ? 'var(--so-accent-bg)' : 'var(--so-surface)',
+                                  color: active ? 'var(--so-accent-text)' : 'var(--so-text-2)',
+                                  fontSize: '12.5px',
+                                  fontWeight: active ? 700 : 600,
+                                  cursor: 'pointer'
+                                }}
+                              >
+                                {u}
+                              </button>
+                            );
+                          })}
+                        </div>
+                      </div>
+                    )}
                   </div>
                 ) : (
                   <div className="so-search-box">
@@ -1269,6 +1308,11 @@ export default function StockOpnameInputPage() {
                               type="button"
                               onClick={() => {
                                 setSelectedProduct(p);
+                                if (isFabricSheet) {
+                                  const lowerUom = String(p.uom || '').toLowerCase();
+                                  const matched = SO_FABRIC_UOMS.find((u) => lowerUom === u || (u === 'meter' && lowerUom === 'm') || (u === 'yard' && lowerUom === 'yd'));
+                                  setSelectedUom(matched || p.uom || sheetDef.defaultUom);
+                                }
                                 setTimeout(() => qtyInputRef.current?.focus(), 60);
                               }}
                               className="so-product-row"
@@ -1328,18 +1372,45 @@ export default function StockOpnameInputPage() {
                     <label style={{ display: 'block', fontSize: '12px', fontWeight: 600, color: 'var(--text-secondary)', marginBottom: '6px' }}>
                       Satuan Barang
                     </label>
-                    <select
-                      value={manualUom}
-                      onChange={(e) => setManualUom(e.target.value)}
-                      className="so-field-input"
-                    >
-                      <option value="pcs">pcs</option>
-                      <option value="Units">Units</option>
-                      <option value="yard">yard</option>
-                      <option value="meter">meter</option>
-                      <option value="roll">roll</option>
-                      <option value="kg">kg</option>
-                    </select>
+                    {isFabricSheet ? (
+                      <div style={{ display: 'grid', gridTemplateColumns: 'repeat(3, 1fr)', gap: '8px' }}>
+                        {SO_FABRIC_UOMS.map((u) => {
+                          const active = String(manualUom || '').toLowerCase() === u;
+                          return (
+                            <button
+                              key={u}
+                              type="button"
+                              onClick={() => setManualUom(u)}
+                              style={{
+                                height: '42px',
+                                borderRadius: '10px',
+                                border: active ? '1.5px solid var(--so-accent-bg)' : '1px solid var(--so-border-strong)',
+                                background: active ? 'var(--so-accent-bg)' : 'var(--so-surface-subtle)',
+                                color: active ? 'var(--so-accent-text)' : 'var(--so-text-2)',
+                                fontSize: '13px',
+                                fontWeight: active ? 700 : 600,
+                                cursor: 'pointer'
+                              }}
+                            >
+                              {u}
+                            </button>
+                          );
+                        })}
+                      </div>
+                    ) : (
+                      <select
+                        value={manualUom}
+                        onChange={(e) => setManualUom(e.target.value)}
+                        className="so-field-input"
+                      >
+                        <option value="pcs">pcs</option>
+                        <option value="Units">Units</option>
+                        <option value="meter">meter</option>
+                        <option value="yard">yard</option>
+                        <option value="kg">kg</option>
+                        <option value="roll">roll</option>
+                      </select>
+                    )}
                   </div>
                 </div>
               )}
